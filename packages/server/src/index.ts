@@ -1,0 +1,476 @@
+import { config } from 'dotenv';
+import { lagLog, markLag } from './lag.ts';
+import { fileURLToPath } from 'node:url';
+import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
+import { Server, matchMaker } from '@colyseus/core';
+import { WebSocketTransport } from '@colyseus/ws-transport';
+import { monitor } from '@colyseus/monitor';
+import express from 'express';
+import basicAuth from 'express-basic-auth';
+import {
+  LAYER_ROOM,
+  PORTAL_LAYERS,
+  buildLayout,
+  getLayer1Custom,
+  getLayerCustom,
+  setLayer1Custom,
+  setLayerCustom,
+  type LayerCustomData,
+} from '@ambar/shared';
+import {
+  createAccount,
+  getAccount,
+  initDatabase,
+  isDatabaseReady,
+  loadLayerCustom,
+  loadPlayerSettings,
+  loadPosition,
+  saveLayerCustom,
+  savePlayerSettings,
+} from './db.ts';
+import {
+  MIN_PASSWORD,
+  hashPassword,
+  isAdmin,
+  nameFromHeader,
+  signToken,
+  validUsername,
+  verifyPassword,
+} from './auth.ts';
+import { LayerRoom } from './rooms/LayerRoom.ts';
+
+// .env fica na raiz do projeto (vale para src/ em dev e dist/ em produção).
+config({ path: fileURLToPath(new URL('../../../.env', import.meta.url)), quiet: true });
+
+const BACKUP_DIR = fileURLToPath(new URL('../backups', import.meta.url));
+
+/** Guarda o mapa anterior antes de cada salvamento do editor (últimos 50), para poder desfazer um engano. */
+async function backupLayerCustom(layerId: number, data: Partial<LayerCustomData>): Promise<void> {
+  try {
+    await mkdir(BACKUP_DIR, { recursive: true });
+    await writeFile(`${BACKUP_DIR}/layer${layerId}-${Date.now()}.json`, JSON.stringify(data));
+    const files = (await readdir(BACKUP_DIR)).filter((f) => f.startsWith(`layer${layerId}-`)).sort();
+    for (const f of files.slice(0, -50)) await unlink(`${BACKUP_DIR}/${f}`);
+  } catch (err) {
+    console.warn('[editor] não foi possível gravar o backup', err);
+  }
+}
+
+const PORT = Number(process.env.PORT ?? 2567);
+const HOST = process.env.HOST ?? '127.0.0.1';
+const MONITOR_USER = process.env.MONITOR_USER ?? 'admin';
+const MONITOR_PASSWORD = process.env.MONITOR_PASSWORD ?? '';
+
+if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_USERS) {
+  console.warn('[aviso] ADMIN_USERS vazio em produção: ninguém poderá usar o editor de mapas.');
+}
+if (!MONITOR_PASSWORD) {
+  console.warn('[aviso] MONITOR_PASSWORD vazio: o painel /monitor ficará desativado.');
+}
+
+const server = new Server({
+  // Tolera ~25 s sem resposta (aba em segundo plano, cena pesada carregando) antes de derrubar o jogador.
+  transport: new WebSocketTransport({ pingInterval: 5000, pingMaxRetries: 4 }),
+  greet: false,
+  express: (app) => {
+    app.set('trust proxy', 1);
+
+    app.get('/health', async (_req, res) => {
+      const rooms = await matchMaker.query({ name: LAYER_ROOM });
+      const players = rooms.reduce((sum, r) => sum + r.clients, 0);
+      res.json({
+        ok: true,
+        rooms: rooms.length,
+        players,
+        ...(process.env.NODE_ENV !== 'production' ? { lag: lagLog } : {}),
+      });
+    });
+
+    // Mapa da Camada 1 (o cliente busca antes de montar a cena).
+    app.get('/api/layer1-custom', (_req, res) => {
+      res.json(getLayer1Custom());
+    });
+    // Mapa editado de qualquer camada.
+    app.get('/api/layer-custom/:id', (req, res) => {
+      res.json(getLayerCustom(Number(req.params.id) || 1));
+    });
+
+    // Contas: cadastro, login e conferência do token. Tentativas por IP são limitadas (anti força bruta).
+    const attempts = new Map<string, { count: number; resetAt: number }>();
+    const tooMany = (ip: string) => {
+      const now = Date.now();
+      const a = attempts.get(ip);
+      if (!a || now > a.resetAt) {
+        attempts.set(ip, { count: 1, resetAt: now + 60_000 });
+        return false;
+      }
+      return ++a.count > 10;
+    };
+    const authBody = express.json({ limit: '2kb' });
+    app.post('/api/register', authBody, async (req, res) => {
+      if (tooMany(req.ip ?? '')) return void res.status(429).json({ error: 'Muitas tentativas. Espere um minuto.' });
+      const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
+      if (!validUsername(username))
+        return void res.status(400).json({ error: 'Usuário: 3 a 16 letras, números, espaço, _ ou -.' });
+      if (typeof password !== 'string' || password.length < MIN_PASSWORD || password.length > 100)
+        return void res.status(400).json({ error: `A senha precisa ter ao menos ${MIN_PASSWORD} caracteres.` });
+      try {
+        if (!(await createAccount(username, await hashPassword(password))))
+          return void res.status(409).json({ error: 'Esse usuário já existe.' });
+        res.json({ name: username, token: signToken(username) });
+      } catch (err) {
+        console.error('[auth] falha ao cadastrar', err);
+        res.status(503).json({ error: 'Cadastro indisponível no momento.' });
+      }
+    });
+    app.post('/api/login', authBody, async (req, res) => {
+      if (tooMany(req.ip ?? '')) return void res.status(429).json({ error: 'Muitas tentativas. Espere um minuto.' });
+      const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
+      try {
+        const account =
+          typeof username === 'string' && typeof password === 'string' ? await getAccount(username) : null;
+        // Mesma resposta para usuário inexistente e senha errada.
+        if (!account || !(await verifyPassword(password as string, account.passHash)))
+          return void res.status(401).json({ error: 'Usuário ou senha incorretos.' });
+        res.json({ name: account.username, token: signToken(account.username) });
+      } catch (err) {
+        console.error('[auth] falha no login', err);
+        res.status(503).json({ error: 'Login indisponível no momento.' });
+      }
+    });
+    app.get('/api/me', (req, res) => {
+      const name = nameFromHeader(req.headers.authorization);
+      if (!name) return void res.status(401).json({ error: 'Sessão inválida.' });
+      res.json({ name, admin: isAdmin(name) });
+    });
+
+    // Última posição salva do jogador: o cliente usa para abrir já na camada certa.
+    app.get('/api/last-position', async (req, res) => {
+      const name = nameFromHeader(req.headers.authorization);
+      if (!name) return void res.status(401).json(null);
+      res.json(await loadPosition(name).catch(() => null));
+    });
+
+    // Configurações do jogador (por nome). O cliente valida os limites ao aplicar; aqui só guardamos campos conhecidos.
+    const SETTING_KEYS = new Set(['resolution', 'glow', 'viewDistance', 'fov', 'sensitivity', 'showStats']);
+    app.get('/api/settings', async (req, res) => {
+      const name = nameFromHeader(req.headers.authorization);
+      if (!name) return void res.status(401).json(null);
+      res.json(await loadPlayerSettings(name).catch(() => null));
+    });
+    app.put('/api/settings', express.json({ limit: '4kb' }), async (req, res) => {
+      const name = nameFromHeader(req.headers.authorization);
+      if (!name) return void res.status(401).json({ ok: false });
+      if (typeof req.body !== 'object' || req.body === null) {
+        res.status(400).json({ ok: false });
+        return;
+      }
+      const clean: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(req.body as Record<string, unknown>)) {
+        if (SETTING_KEYS.has(k) && (typeof v === 'number' || typeof v === 'boolean')) clean[k] = v;
+      }
+      try {
+        await savePlayerSettings(name, clean);
+        res.json({ ok: true });
+      } catch (err) {
+        console.error('[settings] falha ao salvar', err);
+        res.status(503).json({ ok: false });
+      }
+    });
+
+    // Editor de mapas: só administradores (token de uma conta listada em ADMIN_USERS).
+    app.use('/dev', (req, res, next) => {
+      const name = nameFromHeader(req.headers.authorization);
+      if (!name) return void res.status(401).json({ ok: false, error: 'Faça login.' });
+      if (!isAdmin(name)) {
+        console.warn(`[editor] acesso negado a ${name}`);
+        return void res.status(403).json({ ok: false, error: 'Só administradores editam o mapa.' });
+      }
+      next();
+    });
+    // Modo construtor: salva o que foi montado no banco (tabela layer_custom).
+    app.use(express.json({ limit: '2mb' }));
+    app.post('/dev/save-layer/:id', async (req, res) => {
+      const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
+      const data = req.body as Partial<LayerCustomData>;
+      // O editor só conhece o que cavou nesta sessão: mescla com os blocos do mapa já salvos
+      // e preserva portal/mercador, senão salvar apagaria o mapa.
+      const existing = getLayerCustom(layerId);
+      const merged = new Map<string, [number, number]>();
+      for (const c of [...(existing.openCells ?? []), ...(data.openCells ?? [])]) merged.set(`${c[0]},${c[1]}`, c);
+      const payload: LayerCustomData = {
+        // Campo ausente = cliente que não conhece o item (ex.: aba desatualizada): mantém o que já estava salvo.
+        rocks: data.rocks ?? existing.rocks ?? [],
+        pillars: data.pillars ?? existing.pillars ?? [],
+        mushrooms: data.mushrooms ?? existing.mushrooms ?? [],
+        trees: data.trees ?? existing.trees ?? [],
+        props: data.props ?? existing.props ?? [],
+        ceilingLights: data.ceilingLights ?? existing.ceilingLights ?? [],
+        openCells: [...merged.values()],
+        surfacePaint: existing.surfacePaint,
+        pieces: existing.pieces,
+        tunnels: existing.tunnels,
+        sculpt: existing.sculpt,
+        portals: existing.portals,
+        portal: existing.portal,
+        merchant: existing.merchant,
+      };
+      try {
+        await backupLayerCustom(layerId, existing);
+        await saveLayerCustom(layerId, payload);
+      } catch (err) {
+        console.error('[editor] falha ao salvar no banco', err);
+        res.status(503).json({ ok: false, error: 'Banco indisponível' });
+        return;
+      }
+      setLayerCustom(layerId, payload);
+      console.log(
+        `[editor] Camada ${layerId} salva no banco (${payload.rocks.length} pedras, ${payload.pillars.length} colunas, ` +
+          `${payload.mushrooms.length} cogumelos, ${payload.trees?.length ?? 0} árvores, ${payload.openCells.length} blocos abertos).`,
+      );
+      res.json({ ok: true });
+    });
+
+    // Editor: cada colocação/remoção chega como uma operação sobre o que está salvo agora, e não como o
+    // mapa inteiro. Assim uma aba desatualizada não apaga o que outra aba (ou outra pessoa) fez.
+    const ITEM_KEYS = {
+      rock: 'rocks',
+      pillar: 'pillars',
+      mushroom: 'mushrooms',
+      tree: 'trees',
+      grass: 'grass',
+      prop: 'props',
+      light: 'ceilingLights',
+      path: 'paths',
+      trail: 'trails',
+      island: 'islands',
+      raise: 'terrain',
+      lower: 'terrain',
+      paintDirt: 'surfacePaint',
+      paintWater: 'surfacePaint',
+      spring: 'surfacePaint',
+      paintGrass: 'surfacePaint',
+      paintRock: 'surfacePaint',
+      paintPath: 'surfacePaint',
+      createGround: 'surfacePaint',
+      removeGround: 'surfacePaint',
+      tunnel: 'tunnels',
+      dig: 'dug',
+      flatten: 'sculpt',
+      smooth: 'sculpt',
+      pieceBlock: 'pieces',
+      pieceSlab: 'pieces',
+      pieceStairs: 'pieces',
+      pieceWall: 'pieces',
+      pieceBridge: 'pieces',
+      // Kit de casa (HOUSE_PIECES em shared/constants.ts): a ferramenta tem o nome do tipo da peça.
+      houseFoundation: 'pieces',
+      houseFloor: 'pieces',
+      houseWall: 'pieces',
+      houseDoor: 'pieces',
+      houseWindow: 'pieces',
+      houseColumn: 'pieces',
+      houseBeam: 'pieces',
+      houseRailing: 'pieces',
+      houseStairs: 'pieces',
+      houseRoof: 'pieces',
+      houseGable: 'pieces',
+      steps: 'steps',
+      pickup: 'pickups',
+      creature: 'creatures',
+      portal: 'portals',
+    } as const;
+    /** Tipos de pincelada de volume aceitos no lote (sem `kind` é corte de rocha). */
+    const VOLUME_KINDS = new Set(['add', 'raise', 'lower', 'flat', 'level', 'smooth']);
+    app.post('/dev/layer-item/:id', async (req, res) => {
+      const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
+      const { op, tool, item } = req.body as {
+        op?: string;
+        tool?: keyof typeof ITEM_KEYS;
+        item?: { x?: number; z?: number; y?: number; yaw?: number; kind?: string };
+      };
+      const key = tool ? ITEM_KEYS[tool] : undefined;
+      if (!key || (op !== 'add' && op !== 'remove') || typeof item?.x !== 'number' || typeof item?.z !== 'number') {
+        res.status(400).json({ ok: false });
+        return;
+      }
+      if (
+        key === 'portals' &&
+        (!(PORTAL_LAYERS as readonly number[]).includes(Number(item.kind)) || Number(item.kind) === layerId)
+      ) {
+        res.status(400).json({ ok: false, error: 'Destino do portal inválido.' });
+        return;
+      }
+      const existing = getLayerCustom(layerId);
+      // Primeira edição de portais: a lista começa com os de fábrica da camada, que passam a ser editáveis como os demais.
+      const seeded =
+        key === 'portals' && !existing.portals
+          ? buildLayout(layerId, { deferRelief: true }).portals.map((p) => ({
+              x: p.x,
+              z: p.z,
+              yaw: p.yaw ?? 0,
+              kind: String(p.targetLayer),
+            }))
+          : null;
+      const list = [...(seeded ?? existing[key] ?? [])] as {
+        x: number;
+        z: number;
+        y?: number;
+        yaw?: number;
+        kind?: string;
+      }[];
+      // Remover em pincel: vários blocos numa operação só (cada um com x, y, z numéricos; sem repetir os já cavados).
+      // Pinceladas de volume (com `radius`) também vêm em lote (scripts que montam ilhas inteiras): um backup só.
+      const batch = (req.body as { items?: unknown }).items;
+      if (key === 'dug' && op === 'add' && Array.isArray(batch)) {
+        const have = new Set(list.map((o) => `${Math.floor(o.x)},${Math.floor(o.y ?? 0)},${Math.floor(o.z)}`));
+        const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+        for (const b of batch.slice(0, 2000) as Record<string, unknown>[]) {
+          if (!num(b?.x) || !num(b.y) || !num(b.z)) continue;
+          const [x, y, z] = [b.x, b.y, b.z] as number[];
+          if (num(b.radius) && (b.radius as number) > 0 && (b.radius as number) <= 40) {
+            const edit: Record<string, number | string> = { x, y, z, radius: b.radius as number };
+            if (typeof b.kind === 'string' && VOLUME_KINDS.has(b.kind)) edit.kind = b.kind;
+            for (const f of ['height', 'yaw', 'delta'] as const) if (num(b[f])) edit[f] = b[f] as number;
+            list.push(edit as { x: number; z: number });
+            continue;
+          }
+          const k = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+          if (have.has(k)) continue;
+          have.add(k);
+          list.push({ x, y, z });
+        }
+      } else if (op === 'add') {
+        // Um monstro por ponto: colocar de novo no mesmo lugar troca o que estava ali (não empilha).
+        if (key === 'creatures') {
+          for (let i = list.length - 1; i >= 0; i--) {
+            if (Math.hypot(list[i].x - item.x!, list[i].z - item.z!) < 0.5) list.splice(i, 1);
+          }
+        }
+        list.push(
+          key === 'portals'
+            ? {
+                x: item.x,
+                z: item.z,
+                yaw: typeof item.yaw === 'number' ? item.yaw : 0,
+                kind: String(Number(item.kind)),
+              }
+            : (item as { x: number; z: number }),
+        );
+      } else {
+        // Peças empilhadas dividem o mesmo (x,z): a altura, o giro e o tipo é que as diferenciam.
+        const same = (o: (typeof list)[number]) =>
+          key !== 'pieces' || (o.y === item.y && o.yaw === item.yaw && o.kind === item.kind);
+        const i = list.findIndex((o) => Math.abs(o.x - item.x!) < 0.01 && Math.abs(o.z - item.z!) < 0.01 && same(o));
+        if (i >= 0) list.splice(i, 1);
+      }
+      const payload = { ...existing, [key]: list } as LayerCustomData;
+      try {
+        markLag(`backup (${op} ${tool})`);
+        await backupLayerCustom(layerId, existing);
+        markLag(`salvar no banco (${op} ${tool})`);
+        await saveLayerCustom(layerId, payload);
+      } catch (err) {
+        console.error('[editor] falha ao salvar no banco', err);
+        res.status(503).json({ ok: false });
+        return;
+      }
+      markLag(`antes de setLayerCustom (${op} ${tool})`);
+      const t0 = performance.now();
+      setLayerCustom(layerId, payload);
+      markLag(`depois de setLayerCustom (${op} ${tool}, ${Math.round(performance.now() - t0)} ms)`);
+      console.log(`[editor] Camada ${layerId}: ${op} ${tool} (${list.length} ${key})`);
+      res.json({ ok: true });
+    });
+
+    // Limpa todos os itens do editor da camada (pedras, colunas, árvores, grama, caminhos, escadas, terreno...),
+    // mantendo a estrutura do mapa (blocos abertos, portal e mercador). O mapa anterior vai para o backup.
+    app.post('/dev/layer-clear/:id', async (req, res) => {
+      const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
+      const existing = getLayerCustom(layerId);
+      const payload = {
+        rocks: [],
+        pillars: [],
+        mushrooms: [],
+        trees: [],
+        grass: [],
+        props: [],
+        ceilingLights: [],
+        paths: [],
+        islands: [],
+        steps: [],
+        pickups: [],
+        creatures: [],
+        terrain: [],
+        surfacePaint: [],
+        pieces: [],
+        tunnels: [],
+        sculpt: [],
+        openCells: existing.openCells ?? [],
+        portals: existing.portals,
+        portal: existing.portal,
+        merchant: existing.merchant,
+      } as LayerCustomData;
+      try {
+        await backupLayerCustom(layerId, existing);
+        await saveLayerCustom(layerId, payload);
+      } catch (err) {
+        console.error('[editor] falha ao limpar o mapa', err);
+        res.status(503).json({ ok: false });
+        return;
+      }
+      setLayerCustom(layerId, payload);
+      console.log(`[editor] Camada ${layerId}: todos os itens removidos`);
+      res.json({ ok: true });
+    });
+
+    if (MONITOR_PASSWORD) {
+      app.use('/monitor', basicAuth({ users: { [MONITOR_USER]: MONITOR_PASSWORD }, challenge: true }), monitor());
+    }
+  },
+});
+
+// Uma sala por camada: `layerId` separa as instâncias no matchmaking.
+server.define(LAYER_ROOM, LayerRoom).filterBy(['layerId']);
+
+await initDatabase();
+// Mapa da Camada 1: o do banco manda; na primeira vez, semeia o banco com o JSON embutido.
+try {
+  const stored = await loadLayerCustom(1);
+  if (stored) setLayer1Custom(stored);
+  else if (isDatabaseReady()) await saveLayerCustom(1, getLayer1Custom());
+} catch (err) {
+  console.error('[db] não foi possível carregar o mapa da Camada 1; usando o JSON embutido.', err);
+}
+// Demais camadas: sem carregar aqui, o que foi posto nelas sumia a cada reinício do servidor (estava no banco, mas a
+// camada abria vazia), e a edição seguinte gravava a camada vazia por cima do banco.
+for (const layerId of [2, 3]) {
+  try {
+    const stored = await loadLayerCustom(layerId);
+    if (stored) setLayerCustom(layerId, stored);
+  } catch (err) {
+    console.error(`[db] não foi possível carregar o mapa da Camada ${layerId}.`, err);
+  }
+}
+// Monta os mapas antes de aceitar conexões: a primeira montagem da Camada 1 (mapa de alturas grande, mar e lagos)
+// leva ~2 s e fica em cache. Feita aqui, a primeira sala abre na hora em vez de travar quem entra.
+markLag('preparar mapas (boot)');
+for (const layerId of [1, 2, 3]) {
+  const t0 = performance.now();
+  buildLayout(layerId, { deferRelief: true });
+  console.log(`[mapa] camada ${layerId} pronta em ${Math.round(performance.now() - t0)} ms`);
+}
+// Num reinício do modo watch a porta pode demorar a ser liberada pelo processo antigo: tenta de novo.
+for (let attempt = 1; ; attempt++) {
+  try {
+    await server.listen(PORT, HOST);
+    break;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= 20) throw err;
+    console.warn(`[servidor] porta ${PORT} ocupada, tentando de novo (${attempt}/20)...`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+markLag('servidor no ar');
+console.log(`Âmbar: servidor em http://${HOST}:${PORT}`);
+if (MONITOR_PASSWORD) console.log(`Painel admin: http://${HOST}:${PORT}/monitor`);

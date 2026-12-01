@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Gerar miniaturas (dev)</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #1b2530;
+        color: #e8edf2;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
+      canvas {
+        position: fixed;
+        left: -9999px;
+        top: 0;
+      }
+      #out {
+        padding: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="out"></div>
+    <script type="module" src="/src/icon-render.ts"></script>
+  </body>
+</html>

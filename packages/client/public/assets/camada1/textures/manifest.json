@@ -1,0 +1,35 @@
+{
+  "source": "https://polyhaven.com",
+  "license": "CC0 1.0",
+  "resolution": "1k",
+  "slots": {
+    "ground": {
+      "id": "forrest_ground_01",
+      "page": "https://polyhaven.com/a/forrest_ground_01",
+      "albedo": "ground_albedo.jpg",
+      "normal": "ground_normal.jpg",
+      "arm": "ground_arm.jpg"
+    },
+    "wall": {
+      "id": "rock_face",
+      "page": "https://polyhaven.com/a/rock_face",
+      "albedo": "wall_albedo.jpg",
+      "normal": "wall_normal.jpg",
+      "arm": "wall_arm.jpg"
+    },
+    "rock": {
+      "id": "rock_boulder_dry",
+      "page": "https://polyhaven.com/a/rock_boulder_dry",
+      "albedo": "rock_albedo.jpg",
+      "normal": "rock_normal.jpg",
+      "arm": "rock_arm.jpg"
+    },
+    "pillar": {
+      "id": "cliff_side",
+      "page": "https://polyhaven.com/a/cliff_side",
+      "albedo": "pillar_albedo.jpg",
+      "normal": "pillar_normal.jpg",
+      "arm": "pillar_arm.jpg"
+    }
+  }
+}

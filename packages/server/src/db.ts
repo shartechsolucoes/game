@@ -1,0 +1,463 @@
+// Persistência em MySQL: carteira de Pepitas e inventário dos jogadores.
+// Enquanto não existem contas (Marco 2), a chave do jogador é o próprio nome.
+// Se o banco não estiver acessível, o mercador fica desativado mas o resto do jogo continua.
+
+import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
+import { STARTING_PEPITAS, type LayerCustomData, type ShopCatalogItem } from '@ambar/shared';
+
+const CATALOG: ShopCatalogItem[] = [
+  {
+    key: 'wood',
+    name: 'Madeira',
+    description: 'Tronco cortado com machado. Serve para construir.',
+    buyPrice: 20,
+    sellPrice: 8,
+  },
+  {
+    key: 'amber_shard',
+    name: 'Fragmento de Âmbar',
+    description: 'Pedaço bruto de âmbar, ainda quente ao toque.',
+    buyPrice: 40,
+    sellPrice: 22,
+  },
+  {
+    key: 'energy_tonic',
+    name: 'Tônico de Energia',
+    description: 'Um gole restaura energia em combate.',
+    buyPrice: 25,
+    sellPrice: 12,
+  },
+  {
+    key: 'fungal_spore',
+    name: 'Esporo Fúngico',
+    description: 'Colhido nas Grutas de Fungos. Os xamãs pagam bem por eles.',
+    buyPrice: 10,
+    sellPrice: 4,
+  },
+  {
+    key: 'bone_fragment',
+    name: 'Fragmento de Osso',
+    description: 'Resto de uma criatura do arquipélago. Serve de isca ou material.',
+    buyPrice: 15,
+    sellPrice: 7,
+  },
+  {
+    key: 'cave_pearl',
+    name: 'Pérola da Caverna',
+    description: 'Rara e muito cobiçada pelos mercadores de todas as camadas.',
+    buyPrice: 90,
+    sellPrice: 55,
+  },
+];
+
+let pool: Pool | null = null;
+
+/** Conecta ao MySQL e garante as tabelas. Chamado uma vez na subida do servidor. */
+export async function initDatabase(): Promise<void> {
+  if (!process.env.DB_HOST) {
+    console.warn('[db] DB_HOST não configurado; o mercador ficará desativado.');
+    return;
+  }
+  try {
+    pool = mysql.createPool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT ?? 3306),
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      database: process.env.DB_NAME,
+      waitForConnections: true,
+      connectionLimit: 5,
+    });
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_wallet (
+        player_name VARCHAR(32) PRIMARY KEY,
+        pepitas INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_inventory (
+        player_name VARCHAR(32) NOT NULL,
+        item_key VARCHAR(32) NOT NULL,
+        quantity INT NOT NULL DEFAULT 0,
+        PRIMARY KEY (player_name, item_key)
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS trade_log (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        player_name VARCHAR(32) NOT NULL,
+        item_key VARCHAR(32) NOT NULL,
+        kind ENUM('buy', 'sell') NOT NULL,
+        quantity INT NOT NULL,
+        pepitas_delta INT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Mapa montado no modo construtor, um registro por camada.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS layer_custom (
+        layer_id INT PRIMARY KEY,
+        data LONGTEXT NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Última posição de cada jogador (camada + coordenadas).
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_position (
+        player_name VARCHAR(32) PRIMARY KEY,
+        layer_id INT NOT NULL,
+        x DOUBLE NOT NULL,
+        y DOUBLE NOT NULL,
+        z DOUBLE NOT NULL,
+        yaw DOUBLE NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Contas de jogador: o nome de usuário é a chave do jogador nas demais tabelas.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS account (
+        username VARCHAR(16) PRIMARY KEY,
+        pass_hash VARCHAR(300) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Tipo de visão (primeira ou terceira pessoa) salvo junto com a posição; bancos antigos ganham a coluna.
+    await pool
+      .query(`ALTER TABLE player_position ADD COLUMN view_mode VARCHAR(8) NOT NULL DEFAULT 'third'`)
+      .catch(() => undefined);
+
+    // Configurações do jogo (gráficos, mouse) de cada jogador, em JSON.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_settings (
+        player_name VARCHAR(32) PRIMARY KEY,
+        data TEXT NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Experiência acumulada de cada jogador (o nível sai da XP; ver shared/progression.ts).
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_progress (
+        player_name VARCHAR(32) PRIMARY KEY,
+        xp INT UNSIGNED NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Progresso das missões de cada jogador.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_quest (
+        player_name VARCHAR(32) NOT NULL,
+        quest_id VARCHAR(32) NOT NULL,
+        progress TEXT NOT NULL,
+        done TINYINT(1) NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (player_name, quest_id)
+      )
+    `);
+
+    console.log('[db] conectado ao MySQL, tabelas prontas.');
+  } catch (err) {
+    console.error('[db] falha ao conectar ao MySQL; o mercador ficará desativado.', err);
+    pool = null;
+  }
+}
+
+/** Mapa salvo da camada, ou null se o banco está fora ou ainda não há registro. */
+export async function loadLayerCustom(layerId: number): Promise<Partial<LayerCustomData> | null> {
+  if (!pool) return null;
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT data FROM layer_custom WHERE layer_id = ?', [layerId]);
+  const raw = rows[0]?.data as string | undefined;
+  return raw ? (JSON.parse(raw) as Partial<LayerCustomData>) : null;
+}
+
+/** Grava (ou substitui) o mapa da camada. Lança erro se o banco não está disponível. */
+export async function saveLayerCustom(layerId: number, data: Partial<LayerCustomData>): Promise<void> {
+  if (!pool) throw new Error('Banco indisponível');
+  await pool.query(
+    'INSERT INTO layer_custom (layer_id, data) VALUES (?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)',
+    [layerId, JSON.stringify(data)],
+  );
+}
+
+export interface SavedPosition {
+  layerId: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  /** Tipo de visão do jogador. */
+  view: 'first' | 'third';
+}
+
+/** Grava a última posição do jogador. Silencioso se o banco está fora. */
+export async function savePosition(playerName: string, pos: SavedPosition): Promise<void> {
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO player_position (player_name, layer_id, x, y, z, yaw, view_mode) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE layer_id = VALUES(layer_id), x = VALUES(x), y = VALUES(y), z = VALUES(z), yaw = VALUES(yaw),
+       view_mode = VALUES(view_mode)`,
+    [playerName, pos.layerId, pos.x, pos.y, pos.z, pos.yaw, pos.view],
+  );
+}
+
+/** Última posição salva, ou null se não há registro ou o banco está fora. */
+export async function loadPosition(playerName: string): Promise<SavedPosition | null> {
+  if (!pool) return null;
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT layer_id, x, y, z, yaw, view_mode FROM player_position WHERE player_name = ?',
+    [playerName],
+  );
+  const r = rows[0];
+  return r
+    ? { layerId: r.layer_id, x: r.x, y: r.y, z: r.z, yaw: r.yaw, view: r.view_mode === 'first' ? 'first' : 'third' }
+    : null;
+}
+
+/** Configurações salvas do jogador, ou null se não há registro ou o banco está fora. */
+export async function loadPlayerSettings(playerName: string): Promise<Record<string, unknown> | null> {
+  if (!pool) return null;
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT data FROM player_settings WHERE player_name = ?', [
+    playerName,
+  ]);
+  const raw = rows[0]?.data as string | undefined;
+  return raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+}
+
+/** Grava as configurações do jogador. Silencioso se o banco está fora. */
+export async function savePlayerSettings(playerName: string, data: Record<string, unknown>): Promise<void> {
+  if (!pool) return;
+  await pool.query(
+    'INSERT INTO player_settings (player_name, data) VALUES (?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)',
+    [playerName, JSON.stringify(data)],
+  );
+}
+
+export function isDatabaseReady(): boolean {
+  return pool !== null;
+}
+
+export function getCatalog(): ShopCatalogItem[] {
+  return CATALOG;
+}
+
+function findCatalogItem(key: string): ShopCatalogItem | undefined {
+  return CATALOG.find((i) => i.key === key);
+}
+
+/** Garante que o jogador tem uma carteira (cria com o saldo inicial na primeira vez) e devolve o saldo. */
+export async function ensureWallet(playerName: string): Promise<number> {
+  if (!pool) return 0;
+  await pool.query('INSERT IGNORE INTO player_wallet (player_name, pepitas) VALUES (?, ?)', [
+    playerName,
+    STARTING_PEPITAS,
+  ]);
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT pepitas FROM player_wallet WHERE player_name = ?', [
+    playerName,
+  ]);
+  return (rows[0]?.pepitas as number | undefined) ?? 0;
+}
+
+export async function getInventory(playerName: string): Promise<{ key: string; quantity: number }[]> {
+  if (!pool) return [];
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT item_key AS `key`, quantity FROM player_inventory WHERE player_name = ? AND quantity > 0',
+    [playerName],
+  );
+  return rows as { key: string; quantity: number }[];
+}
+
+export async function getShopState(
+  playerName: string,
+): Promise<{ pepitas: number; inventory: { key: string; quantity: number }[] }> {
+  const pepitas = await ensureWallet(playerName);
+  const inventory = await getInventory(playerName);
+  return { pepitas, inventory };
+}
+
+/** Compra ou venda atômica. Retorna o novo saldo, ou um erro (ex.: pepitas insuficientes). */
+export async function trade(
+  playerName: string,
+  itemKey: string,
+  kind: 'buy' | 'sell',
+  quantity: number,
+): Promise<{ pepitas: number } | { error: string }> {
+  if (!pool) return { error: 'O mercador está indisponível no momento.' };
+  const item = findCatalogItem(itemKey);
+  if (!item) return { error: 'Item desconhecido.' };
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query('INSERT IGNORE INTO player_wallet (player_name, pepitas) VALUES (?, ?)', [
+      playerName,
+      STARTING_PEPITAS,
+    ]);
+    const [walletRows] = await conn.query<RowDataPacket[]>(
+      'SELECT pepitas FROM player_wallet WHERE player_name = ? FOR UPDATE',
+      [playerName],
+    );
+    const pepitas = (walletRows[0]?.pepitas as number | undefined) ?? STARTING_PEPITAS;
+
+    if (kind === 'buy') {
+      const cost = item.buyPrice * quantity;
+      if (pepitas < cost) {
+        await conn.rollback();
+        return { error: 'Pepitas insuficientes.' };
+      }
+      await conn.query('UPDATE player_wallet SET pepitas = pepitas - ? WHERE player_name = ?', [cost, playerName]);
+      await conn.query(
+        'INSERT INTO player_inventory (player_name, item_key, quantity) VALUES (?, ?, ?) ' +
+          'ON DUPLICATE KEY UPDATE quantity = quantity + ?',
+        [playerName, itemKey, quantity, quantity],
+      );
+      await conn.query(
+        'INSERT INTO trade_log (player_name, item_key, kind, quantity, pepitas_delta) VALUES (?, ?, "buy", ?, ?)',
+        [playerName, itemKey, quantity, -cost],
+      );
+    } else {
+      const [invRows] = await conn.query<RowDataPacket[]>(
+        'SELECT quantity FROM player_inventory WHERE player_name = ? AND item_key = ? FOR UPDATE',
+        [playerName, itemKey],
+      );
+      const owned = (invRows[0]?.quantity as number | undefined) ?? 0;
+      if (owned < quantity) {
+        await conn.rollback();
+        return { error: 'Você não tem itens suficientes para vender.' };
+      }
+      const gain = item.sellPrice * quantity;
+      await conn.query('UPDATE player_inventory SET quantity = quantity - ? WHERE player_name = ? AND item_key = ?', [
+        quantity,
+        playerName,
+        itemKey,
+      ]);
+      await conn.query('UPDATE player_wallet SET pepitas = pepitas + ? WHERE player_name = ?', [gain, playerName]);
+      await conn.query(
+        'INSERT INTO trade_log (player_name, item_key, kind, quantity, pepitas_delta) VALUES (?, ?, "sell", ?, ?)',
+        [playerName, itemKey, quantity, gain],
+      );
+    }
+
+    await conn.commit();
+    const [after] = await conn.query<RowDataPacket[]>('SELECT pepitas FROM player_wallet WHERE player_name = ?', [
+      playerName,
+    ]);
+    return { pepitas: (after[0]?.pepitas as number | undefined) ?? 0 };
+  } catch (err) {
+    await conn.rollback();
+    console.error('[db] erro na troca', err);
+    return { error: 'Erro ao processar a troca.' };
+  } finally {
+    conn.release();
+  }
+}
+
+/** Progresso salvo de uma missão, ou null se o jogador ainda não começou (ou o banco está fora). */
+export async function loadQuest(
+  playerName: string,
+  questId: string,
+): Promise<{ progress: Record<string, number>; done: boolean } | null> {
+  if (!pool) return null;
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT progress, done FROM player_quest WHERE player_name = ? AND quest_id = ?',
+    [playerName, questId],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  try {
+    return { progress: JSON.parse(r.progress as string) as Record<string, number>, done: r.done === 1 };
+  } catch {
+    return { progress: {}, done: r.done === 1 };
+  }
+}
+
+export async function saveQuest(
+  playerName: string,
+  questId: string,
+  progress: Record<string, number>,
+  done: boolean,
+): Promise<void> {
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO player_quest (player_name, quest_id, progress, done) VALUES (?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE progress = VALUES(progress), done = VALUES(done)`,
+    [playerName, questId, JSON.stringify(progress), done ? 1 : 0],
+  );
+}
+
+/** Soma Pepitas à carteira do jogador e devolve o novo saldo. */
+/** XP total do jogador (0 se nunca ganhou nenhuma ou sem banco). */
+export async function getXp(playerName: string): Promise<number> {
+  if (!pool) return 0;
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT xp FROM player_progress WHERE player_name = ?', [
+    playerName,
+  ]);
+  return (rows[0]?.xp as number | undefined) ?? 0;
+}
+
+/** Soma XP e devolve o novo total. */
+export async function addXp(playerName: string, amount: number): Promise<number> {
+  if (!pool) return 0;
+  await pool.query(
+    'INSERT INTO player_progress (player_name, xp) VALUES (?, ?) ON DUPLICATE KEY UPDATE xp = xp + VALUES(xp)',
+    [playerName, amount],
+  );
+  return getXp(playerName);
+}
+
+export async function addPepitas(playerName: string, amount: number): Promise<number> {
+  if (!pool) return 0;
+  await ensureWallet(playerName);
+  await pool.query('UPDATE player_wallet SET pepitas = pepitas + ? WHERE player_name = ?', [amount, playerName]);
+  return ensureWallet(playerName);
+}
+
+/** Nome para exibir de um item (a própria chave se não estiver no catálogo). */
+export function itemName(key: string): string {
+  return findCatalogItem(key)?.name ?? key;
+}
+
+/** Soma `quantity` unidades de um item ao inventário do jogador. */
+export async function addItem(playerName: string, itemKey: string, quantity: number): Promise<void> {
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO player_inventory (player_name, item_key, quantity) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)`,
+    [playerName, itemKey, quantity],
+  );
+}
+
+/** Gasta 1 unidade de um item do inventário. Devolve false se o jogador não tem. */
+export async function consumeItem(playerName: string, itemKey: string): Promise<boolean> {
+  if (!pool) return false;
+  const [res] = await pool.query<import('mysql2/promise').ResultSetHeader>(
+    'UPDATE player_inventory SET quantity = quantity - 1 WHERE player_name = ? AND item_key = ? AND quantity > 0',
+    [playerName, itemKey],
+  );
+  return res.affectedRows > 0;
+}
+
+/** Cria a conta. Devolve false se o nome já existe (sem diferenciar maiúsculas). Lança erro se o banco está fora. */
+export async function createAccount(username: string, passHash: string): Promise<boolean> {
+  if (!pool) throw new Error('Banco indisponível');
+  const [res] = await pool.query<import('mysql2/promise').ResultSetHeader>(
+    'INSERT IGNORE INTO account (username, pass_hash) VALUES (?, ?)',
+    [username, passHash],
+  );
+  return res.affectedRows > 0;
+}
+
+/** Conta pelo nome (nome canônico e hash da senha), ou null. Lança erro se o banco está fora. */
+export async function getAccount(username: string): Promise<{ username: string; passHash: string } | null> {
+  if (!pool) throw new Error('Banco indisponível');
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT username, pass_hash FROM account WHERE username = ?', [
+    username,
+  ]);
+  return rows[0] ? { username: rows[0].username as string, passHash: rows[0].pass_hash as string } : null;
+}

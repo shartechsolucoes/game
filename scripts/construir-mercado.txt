@@ -1,0 +1,62 @@
+/* eslint-env browser */
+// Mercado no mar (Camada 1): plataforma de pisos + passarela de pontes de madeira.
+// Como usar: abra o jogo logado como administrador, aperte F2 (editor) e cole este arquivo inteiro no Console
+// do navegador (F12 > Console). Ajuste os parâmetros abaixo antes de colar.
+// Cada peça vai pelo mesmo caminho do editor (POST /dev/layer-item/1), então fica salva no mapa.
+(async () => {
+  // ---- parâmetros ----
+  const ANCHOR = { x: -59.7, z: -372.0 }; // ponto da praia onde começa a passarela (posição atual do jogador)
+  // Medido no mapa: o mar fica ao norte (-z) e a oeste (-x); nível do mar = -6,9 m; chão da praia = -6,67 m.
+  const DIR = { x: 0, z: -1 }; // direção do mar a partir da praia (norte)
+  const PIER_CELLS = 12; // comprimento da passarela (células de 2 m)
+  const PLATFORM = 6; // lado da plataforma (células de 2 m)
+  const Y_PIER = -6.4; // altura (m) da passarela: tampo uns 0,5 m acima da água
+  const Y_PLATFORM = -7.6; // altura (m) da plataforma: piso fica pouco acima do nível do mar (-6,9 m)
+  // ---- fim dos parâmetros ----
+
+  const CELL = 2;
+  const token = localStorage.getItem('ambar.token');
+  if (!token) return console.error('Sem sessão: entre no jogo antes.');
+  const len = Math.hypot(DIR.x, DIR.z);
+  const dx = DIR.x / len;
+  const dz = DIR.z / len;
+  const px = -dz; // perpendicular
+  const pz = dx;
+  const snap = (v) => (Math.floor(v / CELL) + 0.5) * CELL;
+  const yaw = Math.atan2(dx, dz);
+
+  const sx = snap(ANCHOR.x);
+  const sz = snap(ANCHOR.z);
+  const items = [];
+  for (let i = 0; i < PIER_CELLS; i++) {
+    const d = (i + 0.5) * CELL;
+    items.push({ tool: 'pieceBridge', x: sx + dx * d, z: sz + dz * d, y: Y_PIER, yaw });
+  }
+  const cx = sx + dx * (PIER_CELLS * CELL + (PLATFORM * CELL) / 2);
+  const cz = sz + dz * (PIER_CELLS * CELL + (PLATFORM * CELL) / 2);
+  for (let i = 0; i < PLATFORM; i++) {
+    for (let j = 0; j < PLATFORM; j++) {
+      const a = (i - (PLATFORM - 1) / 2) * CELL;
+      const b = (j - (PLATFORM - 1) / 2) * CELL;
+      items.push({
+        tool: 'pieceSlab',
+        x: snap(cx + px * a + dx * b),
+        z: snap(cz + pz * a + dz * b),
+        y: Y_PLATFORM,
+        yaw: 0,
+      });
+    }
+  }
+
+  let ok = 0;
+  for (const it of items) {
+    const res = await fetch('/dev/layer-item/1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ op: 'add', tool: it.tool, item: { x: it.x, z: it.z, y: it.y, yaw: it.yaw, kind: it.tool === 'pieceBridge' ? 'bridge' : 'slab' } }),
+    });
+    if (res.ok) ok++;
+    else console.error('Falhou:', it, await res.text());
+  }
+  console.log(`Mercado: ${ok}/${items.length} peças salvas. Confira no jogo; se ficou torto, ajuste ANCHOR/DIR/Y e rode de novo (as peças extras você remove no editor com botão direito > Remover).`);
+})();

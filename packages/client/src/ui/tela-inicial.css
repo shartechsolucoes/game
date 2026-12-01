@@ -1,0 +1,275 @@
+/* Tela inicial no estilo da tela de escolha de personagem do projeto Embaixo da Terra:
+   fundo claro, cabeçalho com título e nome, fileira de cartões coloridos com a arte sobreposta,
+   descrição embaixo e rodapé com o botão verde JOGAR. */
+#join.overlay {
+  place-items: stretch;
+  background: #f6f4ee;
+  color: #1a2420;
+  overflow: auto;
+}
+[hidden] {
+  display: none !important;
+}
+#join-form.emb-home {
+  --pad: clamp(16px, 4vw, 56px);
+  --gap: clamp(14px, 1.8vw, 26px);
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: clamp(14px, 3vh, 30px) var(--pad) clamp(12px, 2.4vh, 24px);
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+.emb-head {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 2vw, 22px);
+  flex-wrap: wrap;
+}
+.emb-marca {
+  font-family: 'Cinzel', serif;
+  font-weight: 700;
+  font-size: clamp(20px, 2.6vw, 28px);
+  letter-spacing: 3px;
+  color: #1d2723;
+}
+.emb-marca span {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 13px;
+  letter-spacing: 1px;
+  opacity: 0.6;
+  margin-left: 6px;
+}
+.emb-titulo {
+  font-size: clamp(18px, 2.4vw, 26px);
+  font-weight: 600;
+  color: #1d2723;
+}
+.emb-user {
+  margin-left: auto;
+  font-size: 14px;
+  color: #3c4a44;
+}
+.emb-user strong {
+  color: #1f7a46;
+}
+.emb-conta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.emb-conta .link-button {
+  margin-left: 6px;
+}
+.emb-sub {
+  font-size: clamp(13px, 1.05vw, 16px);
+  color: #3c4a44;
+}
+.emb-sub b {
+  color: #1f7a46;
+}
+.emb-carwrap {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin: 0 calc(-1 * var(--pad));
+  min-height: 0;
+}
+/* --w: largura de cada cartão para caberem os cinco lado a lado (entre 140 e 240 px) */
+.emb-car {
+  --w: clamp(140px, calc((100vw - 2 * var(--pad) - 4 * var(--gap)) / 5), 240px);
+  display: flex;
+  justify-content: center;
+  gap: var(--gap);
+  overflow-x: auto;
+  padding: 18px var(--pad) 22px;
+  scrollbar-width: none;
+}
+.emb-car::-webkit-scrollbar {
+  display: none;
+}
+.emb-tile {
+  position: relative;
+  flex: 0 0 var(--w);
+  height: calc(var(--w) * 1.72);
+  cursor: pointer;
+  user-select: none;
+}
+.emb-tile.bloq {
+  cursor: not-allowed;
+  filter: grayscale(0.7) brightness(0.9);
+}
+.emb-box {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--w) * 0.98);
+  border-radius: calc(var(--w) * 0.12);
+  padding: 0 calc(var(--w) * 0.08) calc(var(--w) * 0.08);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  color: #fff;
+  box-shadow:
+    0 14px 22px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition:
+    transform 0.18s,
+    box-shadow 0.18s;
+}
+.emb-art {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: calc(var(--w) * 0.95);
+  height: calc(var(--w) * 0.95);
+  margin-left: calc(var(--w) * -0.475);
+  z-index: 2;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 8px rgba(0, 0, 0, 0.35));
+  transition: transform 0.2s;
+}
+.emb-tile:not(.bloq):hover .emb-art {
+  transform: translateY(-8px) scale(1.04);
+}
+.emb-tile:not(.bloq):hover .emb-box {
+  transform: translateY(-3px);
+}
+.emb-tile.sel .emb-box {
+  outline: 4px solid #1a2420;
+  outline-offset: 3px;
+}
+.emb-nome {
+  font-size: max(15px, calc(var(--w) * 0.1));
+  font-weight: 700;
+  line-height: 1.1;
+}
+.emb-sb {
+  font-size: max(10px, calc(var(--w) * 0.056));
+  opacity: 0.92;
+  margin-top: 3px;
+}
+.emb-sb em {
+  font-style: normal;
+  font-weight: 700;
+  color: #ffe14a;
+  margin-left: 6px;
+}
+.emb-desc {
+  text-align: center;
+  min-height: 24px;
+  padding: 0 var(--pad);
+  font-size: clamp(13px, 1.15vw, 18px);
+  font-weight: 600;
+  color: #2c3832;
+}
+.emb-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.emb-cred {
+  flex: 1 1 260px;
+  font-size: 12.5px;
+  color: #3c4a44;
+}
+.emb-entrada {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, 100%);
+}
+.emb-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: #3c4a44;
+}
+#join-form .emb-login input:not([type='checkbox']) {
+  background: #e6e3da;
+  color: #1a2420;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid #cfcabd;
+  background: #e6e3da;
+  color: #1a2420;
+  font: inherit;
+  font-size: 15px;
+}
+.emb-login .register-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #3c4a44;
+}
+#join-form .link-button {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  width: auto;
+  color: #1f7a46;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#join-form .emb-jogar {
+  width: auto;
+  align-self: flex-end;
+  margin: 0;
+  padding: 13px 52px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #fff;
+  background: linear-gradient(#3cc577, #1f8a4c);
+  box-shadow:
+    0 6px 14px rgba(20, 100, 60, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+}
+#join-form .emb-jogar:hover {
+  filter: brightness(1.06);
+}
+#join .error {
+  color: #c0392b;
+  margin: 0;
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .emb-car {
+    justify-content: flex-start;
+  }
+  .emb-user {
+    margin-left: 0;
+  }
+  .emb-foot {
+    justify-content: center;
+  }
+  .emb-entrada {
+    width: 100%;
+  }
+  #join-form .emb-jogar {
+    align-self: stretch;
+  }
+}

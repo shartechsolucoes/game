@@ -1,0 +1,36 @@
+{
+  "name": "ambar-subterra",
+  "private": true,
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/client"
+  ],
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n servidor,cliente -c yellow,cyan \"npm run dev -w @ambar/server\" \"npm run dev -w @ambar/client\"",
+    "build": "npm run typecheck && npm run build -w @ambar/server && npm run build -w @ambar/client",
+    "start": "npm run start -w @ambar/server",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/server && tsc -p packages/client",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "assets": "node scripts/download-assets.mjs",
+    "assets:models": "node scripts/download-models.mjs",
+    "check:assets": "node scripts/check-asset-licenses.mjs",
+    "test:smoke": "npm run test:smoke -w @ambar/server",
+    "visualizador": "node scripts/visualizador.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@gltf-transform/cli": "^4.5.1",
+    "concurrently": "^10.0.6",
+    "eslint": "^10.14.0",
+    "prettier": "^3.9.10",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.72.1"
+  }
+}

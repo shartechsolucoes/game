@@ -1,0 +1,36 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ambar-server",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "@ambar/server"],
+      "port": 2567
+    },
+    {
+      "name": "ambar-client",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "@ambar/client"],
+      "port": 5173
+    },
+    {
+      "name": "ambar-client-5174",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "@ambar/client", "--", "--port", "5174", "--strictPort"],
+      "port": 5174
+    },
+    {
+      "name": "visualizador",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "visualizador"],
+      "port": 5180,
+      "url": "http://localhost:5180"
+    },
+    {
+      "name": "ambar-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 5173
+    }
+  ]
+}

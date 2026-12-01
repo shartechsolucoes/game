@@ -1,0 +1,198 @@
+// Teste rápido de fumaça: dois jogadores entram, se movem e o servidor rejeita trapaça.
+// Uso: com o servidor rodando, `npm run test:smoke` (raiz).
+
+import { Client, type Room } from '@colyseus/sdk';
+import {
+  CLASS_DEFS,
+  LAYER_ROOM,
+  MSG,
+  WALK_SPEED,
+  buildLayer1,
+  cellKey,
+  worldToCell,
+  type PlayerInput,
+} from '@ambar/shared';
+
+const URL = process.env.SERVER_URL ?? 'http://127.0.0.1:2567';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let failures = 0;
+function check(label: string, ok: boolean, detail = '') {
+  console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}${detail ? ` (${detail})` : ''}`);
+  if (!ok) failures++;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyRoom = Room<any, any>;
+const me = (room: AnyRoom) => room.state.players.get(room.sessionId);
+
+async function walk(room: AnyRoom, seconds: number, opts: Partial<PlayerInput> = {}, dt = 1 / 60) {
+  let seq = (me(room)?.lastSeq ?? 0) + 1;
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i++) {
+    const input: PlayerInput = {
+      seq: seq++,
+      forward: 1,
+      right: 0,
+      jump: false,
+      sprint: false,
+      yaw: 0,
+      pitch: 0,
+      dt,
+      ...opts,
+    };
+    room.send(MSG.Input, input);
+    await sleep(dt * 1000);
+  }
+  await sleep(250);
+}
+
+// Nomes novos a cada execução: posições salvas de execuções anteriores não podem interferir.
+// Seis dígitos: com três, as contas de teste antigas no banco já esbarravam no mesmo nome ("usuário já existe").
+const run = Math.floor(Math.random() * 900000 + 100000);
+const nameA = `Ana${run}`;
+const nameB = `Beto${run}`;
+const client = new Client(URL);
+
+/** Cria uma conta de teste e devolve o token de login. */
+async function register(username: string): Promise<string> {
+  const res = await fetch(`${URL}/api/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password: 'senha-de-teste-123' }),
+  });
+  const data = (await res.json()) as { token?: string; error?: string };
+  if (!data.token) throw new Error(`não consegui criar a conta ${username}: ${data.error ?? res.status}`);
+  return data.token;
+}
+
+// Entrar sem token tem que ser recusado.
+let guestRejected = false;
+await client.joinOrCreate(LAYER_ROOM, { name: `Intruso${run}`, layerId: 1, playerClass: 'vanguard' }).catch(() => {
+  guestRejected = true;
+});
+check('entrar sem login é recusado', guestRejected);
+
+const a = await client.joinOrCreate(LAYER_ROOM, {
+  name: nameA,
+  token: await register(nameA),
+  layerId: 1,
+  playerClass: 'vanguard',
+});
+const b = await client.joinOrCreate(LAYER_ROOM, {
+  name: nameB,
+  token: await register(nameB),
+  layerId: 1,
+  playerClass: 'tracker',
+});
+await sleep(300);
+
+check('os dois jogadores estão na mesma sala', a.roomId === b.roomId);
+check('A vê 2 jogadores', a.state.players.size === 2, `viu ${a.state.players.size}`);
+check('B vê o nome de A', b.state.players.get(a.sessionId)?.name === nameA);
+
+// Movimento normal: 1 s andando para a frente ≈ WALK_SPEED metros
+const z0 = me(a).z;
+await walk(a, 1);
+const moved = me(a).z - z0;
+check('A andou cerca de 5 m em 1 s', moved > WALK_SPEED * 0.7 && moved <= WALK_SPEED * 1.05, `${moved.toFixed(2)} m`);
+check(
+  'estado sem NaN (y, vy, pitch)',
+  [me(a).y, me(a).vy, me(a).pitch].every(Number.isFinite),
+  `y=${me(a).y} pitch=${me(a).pitch}`,
+);
+check('B vê A se mover', Math.abs(b.state.players.get(a.sessionId).z - me(a).z) < 0.01);
+
+// Trapaça 1: dt gigante num único input
+const z1 = me(a).z;
+a.send(MSG.Input, {
+  seq: me(a).lastSeq + 1,
+  forward: 1,
+  right: 0,
+  jump: false,
+  sprint: false,
+  yaw: 0,
+  pitch: 0,
+  dt: 10,
+});
+await sleep(300);
+const jump1 = me(a).z - z1;
+check('dt de 10 s não teleporta', jump1 < 0.5, `${jump1.toFixed(2)} m`);
+
+// Trapaça 2: rajada de inputs (speed hack) — 200 inputs de 1/60 s de uma vez
+const z2 = me(a).z;
+let seq = me(a).lastSeq + 1;
+for (let i = 0; i < 200; i++) {
+  a.send(MSG.Input, { seq: seq++, forward: 1, right: 0, jump: false, sprint: false, yaw: 0, pitch: 0, dt: 1 / 60 });
+}
+await sleep(300);
+const burst = me(a).z - z2;
+check(
+  'rajada de 200 inputs é limitada pelo tempo real',
+  burst < WALK_SPEED * 0.6,
+  `${burst.toFixed(2)} m (sem limite seria ${((200 / 60) * WALK_SPEED).toFixed(1)} m)`,
+);
+
+// Trapaça 3: input malformado
+a.send(MSG.Input, { seq: 'x', forward: NaN });
+await sleep(150);
+check('input malformado é ignorado', Number.isFinite(me(a).z));
+
+// Limite do mapa. A Camada 1 é o mapa do mundo.glb (grade de alturas com bordas), não um círculo: onde a borda
+// fica depende do ponto de nascimento, então o teste confere se o jogador terminou num bloco aberto do mapa real,
+// e não a distância até a origem.
+await walk(a, 10, { sprint: true }, 1 / 30);
+const [endCx, endCz] = worldToCell(me(a).x, me(a).z);
+check(
+  'limite do mapa segura o jogador',
+  buildLayer1().openCells.has(cellKey(endCx, endCz)),
+  `posição (${me(a).x.toFixed(1)}, ${me(a).z.toFixed(1)}), bloco ${endCx},${endCz}`,
+);
+
+// Combate: depois de toda a caminhada acima, A e B estão bem distantes um do outro.
+// Ataque corpo a corpo de A (Vanguarda) fora de alcance não deve causar dano em B.
+const bHpBefore = me(b).hp;
+a.send(MSG.Attack, { yaw: me(a).yaw, pitch: 0, rttMs: 20 });
+await sleep(200);
+const bHpAfterOne = me(b).hp;
+check(
+  'ataque corpo a corpo fora de alcance não causa dano',
+  bHpAfterOne === bHpBefore,
+  `${bHpBefore} -> ${bHpAfterOne}`,
+);
+
+// Ataques não têm recarga: a arma não fica em recarga depois de um golpe (cooldownMs 0).
+const vanguardCooldown = CLASS_DEFS.vanguard.weapon.cooldownMs;
+check('golpe da arma não tem recarga', vanguardCooldown === 0, `cooldown ${vanguardCooldown} ms`);
+a.send(MSG.Attack, { yaw: me(a).yaw, pitch: 0, rttMs: 20 });
+await sleep(50);
+check('depois de um golpe a arma continua pronta', me(a).attackReadyAt <= Date.now() + 20);
+
+// Magias (Q, R, Z, X): a Faísca gasta energia, entra em recarga e chega a B pelo efeito compartilhado.
+let fxSeen = false;
+b.onMessage(MSG.SpellFx, (ev: { casterId: string }) => {
+  if (ev.casterId === a.sessionId) fxSeen = true;
+});
+const energyBeforeSpell = me(a).energy;
+a.send(MSG.Spell, { slot: 1, yaw: me(a).yaw, pitch: 0, rttMs: 20 });
+await sleep(150);
+check(
+  'magia 1 (Faísca) consome energia e entra em recarga',
+  me(a).energy < energyBeforeSpell && me(a).spell1ReadyAt > Date.now(),
+  `energia ${energyBeforeSpell} -> ${me(a).energy}`,
+);
+check('B recebe o efeito da magia de A', fxSeen);
+
+// Conjurar de novo durante a recarga é ignorado.
+const readyBefore = me(a).spell1ReadyAt;
+a.send(MSG.Spell, { slot: 1, yaw: me(a).yaw, pitch: 0, rttMs: 20 });
+await sleep(100);
+check('magia em recarga é ignorada', me(a).spell1ReadyAt === readyBefore);
+
+await a.leave();
+await sleep(1000); // a saída passa pelo servidor (que salva o jogador) antes de chegar a B
+check('B vê A sair', b.state.players.size === 1);
+await b.leave();
+
+console.log(failures ? `\n${failures} falha(s).` : '\nTudo certo.');
+process.exit(failures ? 1 : 0);

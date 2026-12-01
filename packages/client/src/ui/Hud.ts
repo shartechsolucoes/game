@@ -1,0 +1,270 @@
+import type { ClassDef, LevelLayout, QuestState, SpellDef, XpState } from '@ambar/shared';
+import { Minimap, type MinimapPlayer } from './Minimap.ts';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+interface AbilitySlot {
+  root: HTMLElement;
+  name: HTMLElement;
+  cd: HTMLElement;
+}
+
+/** Atualiza o HUD (HTML sobre o canvas). */
+export class Hud {
+  private root = $('hud');
+  private hpFill = $('hp-fill');
+  private hpText = $('hp-text');
+  private energyFill = $('energy-fill');
+  private energyText = $('energy-text');
+  private players = $('players');
+  private ping = $('ping');
+  private fps = $('fps');
+  private lockHint = $('lock-hint');
+  private classBadge = $('class-badge');
+  private className = $('class-name');
+  private layerLabel = $('layer-label');
+  private pepitas = $('pepitas');
+  private killfeed = $('killfeed');
+  private questDone = false;
+  private partyPanel = $('party-panel');
+  private partyInvite = $('party-invite');
+  private partyKey = '';
+  private inviteTimer: ReturnType<typeof setTimeout> | undefined;
+  private deathOverlay = $('death-overlay');
+  private respawnCountdown = $('respawn-countdown');
+  private worldMap = $('worldmap');
+  private minimap: Minimap;
+
+  /** Barra de magias (teclas Q, R, Z, X): nome e recarga de cada uma. */
+  private spellSlots: AbilitySlot[] = [1, 2, 3, 4].map((n) => {
+    const root = $(`spell-${n}`);
+    return {
+      root,
+      name: root.querySelector('.name') as HTMLElement,
+      cd: root.querySelector('.cd') as HTMLElement,
+    };
+  });
+
+  /** Clique no mapa inteiro (tecla M): recebe o ponto do mundo (x, z). Só o administrador liga isto. */
+  onMapPick: ((x: number, z: number) => void) | null = null;
+
+  constructor(level: LevelLayout, layerId: number) {
+    this.minimap = new Minimap($('minimap'), level, layerId);
+    const canvas = $('worldmap-canvas') as HTMLCanvasElement;
+    /** Ponto do mouse no canvas do mapa (o canvas tem resolução própria). */
+    const toCanvas = (e: MouseEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - r.left) * canvas.width) / r.width,
+        y: ((e.clientY - r.top) * canvas.height) / r.height,
+      };
+    };
+    // Roda: zoom centrado no cursor.
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const p = toCanvas(e);
+        this.minimap.zoomAt(p.x, p.y, e.deltaY < 0 ? 1.2 : 1 / 1.2, canvas);
+      },
+      { passive: false },
+    );
+    // Arrastar move a vista quando há zoom; um arraste curto ainda conta como clique (escolher ponto).
+    let drag: { x: number; y: number; moved: boolean } | null = null;
+    canvas.addEventListener('mousedown', (e) => {
+      const p = toCanvas(e);
+      drag = { x: p.x, y: p.y, moved: false };
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!drag) return;
+      const p = toCanvas(e);
+      const dx = p.x - drag.x;
+      const dy = p.y - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      this.minimap.panBy(dx, dy, canvas);
+      drag.x = p.x;
+      drag.y = p.y;
+    });
+    window.addEventListener('mouseup', () => {
+      // Desliga o arraste só depois do click, que vem logo em seguida e precisa saber se houve movimento.
+      setTimeout(() => (drag = null), 0);
+    });
+    canvas.addEventListener('click', (e) => {
+      if (drag?.moved || !this.onMapPick) return;
+      const p = toCanvas(e);
+      const w = this.minimap.worldAtFull(p.x, p.y);
+      if (w) this.onMapPick(w.x, w.z);
+    });
+  }
+
+  updateMinimap(players: MinimapPlayer[]) {
+    this.minimap.draw(players);
+    if (!this.worldMap.hidden) this.minimap.drawFull($('worldmap-canvas') as HTMLCanvasElement, players);
+  }
+
+  /** Abre/fecha o mapa inteiro (tecla M). Ao abrir, começa sem zoom. */
+  toggleWorldMap() {
+    this.worldMap.hidden = !this.worldMap.hidden;
+    if (!this.worldMap.hidden) this.minimap.resetView();
+  }
+
+  /** Mapa inteiro aberto agora. */
+  get worldMapOpen(): boolean {
+    return !this.worldMap.hidden;
+  }
+
+  show() {
+    this.root.hidden = false;
+  }
+
+  setVitals(hp: number, maxHp: number, energy: number, maxEnergy: number) {
+    this.hpFill.style.width = `${(hp / maxHp) * 100}%`;
+    this.hpText.textContent = `${Math.round(hp)} / ${maxHp}`;
+    this.energyFill.style.width = `${(energy / maxEnergy) * 100}%`;
+    this.energyText.textContent = `${Math.round(energy)} / ${maxEnergy}`;
+  }
+
+  setLayerLabel(text: string) {
+    this.layerLabel.textContent = text;
+    $('worldmap-hint').textContent = `${text} · M para fechar`;
+  }
+
+  setClass(def: ClassDef) {
+    this.classBadge.textContent = def.name.slice(0, 3).toUpperCase();
+    this.className.textContent = def.name;
+  }
+
+  setSpells(spells: SpellDef[]) {
+    spells.forEach((spell, i) => {
+      this.spellSlots[i].name.textContent = spell.name;
+    });
+  }
+
+  setSpellCooldowns(readyAts: number[]) {
+    const now = Date.now();
+    readyAts.forEach((readyAt, i) => {
+      const remaining = Math.max(0, (readyAt - now) / 1000);
+      const slot = this.spellSlots[i];
+      slot.cd.textContent = remaining > 0.05 ? remaining.toFixed(1) : '';
+      slot.root.classList.toggle('on-cooldown', remaining > 0.05);
+    });
+  }
+
+  /** Painel dos aliados da equipe (vida de cada um). Só refaz o HTML quando algo muda. */
+  setParty(members: { name: string; hp: number; maxHp: number; alive: boolean }[]) {
+    const key = members.map((m) => `${m.name}:${Math.round((m.hp / m.maxHp) * 50)}:${m.alive}`).join('|');
+    if (key === this.partyKey) return;
+    this.partyKey = key;
+    this.partyPanel.hidden = members.length === 0;
+    this.partyPanel.replaceChildren(
+      ...members.map((m) => {
+        const row = document.createElement('div');
+        row.className = `party-member${m.alive ? '' : ' dead'}`;
+        const name = document.createElement('div');
+        name.textContent = m.name;
+        const bar = document.createElement('div');
+        bar.className = 'party-bar';
+        const fill = document.createElement('i');
+        fill.style.width = `${Math.max(0, Math.min(1, m.hp / m.maxHp)) * 100}%`;
+        bar.append(fill);
+        row.append(name, bar);
+        return row;
+      }),
+    );
+  }
+
+  /** Mostra (ou esconde, com null) o aviso de convite de equipe. */
+  setPartyInvite(from: string | null) {
+    clearTimeout(this.inviteTimer);
+    this.partyInvite.hidden = from === null;
+    if (from === null) return;
+    $('party-invite-from').textContent = from;
+    this.inviteTimer = setTimeout(() => (this.partyInvite.hidden = true), 30_000);
+  }
+
+  addKill(text: string) {
+    const el = document.createElement('div');
+    el.className = 'kill-entry';
+    el.textContent = text;
+    this.killfeed.prepend(el);
+    setTimeout(() => el.remove(), 6000);
+    while (this.killfeed.children.length > 5) this.killfeed.lastChild?.remove();
+  }
+
+  setDead(dead: boolean, respawnAt: number) {
+    if (this.deathOverlay.hidden === !dead) return; // já está no estado certo, evita reiniciar o laço
+    this.deathOverlay.hidden = !dead;
+    if (!dead) return;
+    const tick = () => {
+      if (this.deathOverlay.hidden) return;
+      const remaining = Math.max(0, (respawnAt - Date.now()) / 1000);
+      this.respawnCountdown.textContent = `Renascendo em ${remaining.toFixed(1)} s`;
+      if (remaining > 0) requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  /** Painel da missão: objetivos com progresso; ao concluir mostra a recompensa e avisa no mural. */
+  setQuest(q: QuestState) {
+    const box = $('quest');
+    box.hidden = false;
+    box.classList.toggle('done', q.done);
+    $('quest-title').textContent = q.done ? `✔ ${q.title}` : `Missão: ${q.title}`;
+    $('quest-desc').textContent = q.done ? '' : q.description;
+    $('quest-list').replaceChildren(
+      ...q.objectives.map((o) => {
+        const li = document.createElement('li');
+        li.className = o.current >= o.target ? 'ok' : '';
+        li.textContent = `${o.label}: ${o.current}/${o.target}`;
+        return li;
+      }),
+    );
+    $('quest-reward').textContent = q.done ? 'Concluída!' : `Recompensa: ${q.reward} Pepitas · ${q.xp} XP`;
+    if (q.done && !this.questDone) this.addKill(`Missão "${q.title}" concluída! +${q.reward} Pepitas · +${q.xp} XP`);
+    this.questDone = q.done;
+  }
+
+  private level = 0;
+
+  /** Barra de XP, nível no emblema, "+N XP" subindo ao lado da barra e aviso no mural ao subir de nível. */
+  setXp(x: XpState) {
+    const badge = $('level-badge');
+    badge.textContent = String(x.level);
+    $('xp-fill').style.width = x.span > 0 ? `${(x.into / x.span) * 100}%` : '100%';
+    $('xp-text').textContent = x.span > 0 ? `${x.into} / ${x.span} XP` : 'Nível máximo';
+    if (x.gained) {
+      const pop = document.createElement('i');
+      pop.textContent = `+${x.gained} XP`;
+      $('xp-gain').append(pop);
+      setTimeout(() => pop.remove(), 1400);
+    }
+    if (this.level && x.level > this.level) {
+      badge.classList.remove('up');
+      void badge.offsetWidth; // reinicia a animação
+      badge.classList.add('up');
+      this.addKill(`Você subiu para o nível ${x.level}!`);
+    }
+    this.level = x.level;
+  }
+
+  setPepitas(n: number) {
+    this.pepitas.textContent = String(n);
+  }
+
+  setPlayers(n: number) {
+    this.players.textContent = String(n);
+  }
+
+  setPing(ms: number) {
+    this.ping.textContent = `${Math.round(ms)} ms`;
+  }
+
+  setFps(fps: number) {
+    this.fps.textContent = String(Math.round(fps));
+  }
+
+  setLocked(locked: boolean) {
+    this.lockHint.hidden = locked;
+  }
+}

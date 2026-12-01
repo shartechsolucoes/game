@@ -1,0 +1,909 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Visualizador de GLB</title>
+    <script
+      type="module"
+      src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"
+    ></script>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #1b2530;
+        font-family: system-ui, sans-serif;
+        color: #e8edf2;
+      }
+      body {
+        display: grid;
+        grid-template-columns: 300px 1fr 300px;
+        height: 100vh;
+      }
+      aside.painel {
+        border-right: 0;
+        border-left: 1px solid #2c3a48;
+      }
+      aside {
+        overflow: auto;
+        border-right: 1px solid #2c3a48;
+        padding: 12px;
+        box-sizing: border-box;
+        background: #151d26;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 0 10px;
+      }
+      .drop {
+        border: 2px dashed #4a5b6c;
+        border-radius: 8px;
+        padding: 14px;
+        text-align: center;
+        font-size: 13px;
+        color: #9fb0c0;
+        margin-bottom: 10px;
+        cursor: pointer;
+      }
+      .drop.over {
+        border-color: #f0b429;
+        color: #f0b429;
+      }
+      input[type='file'] {
+        display: none;
+      }
+      button,
+      select {
+        font: inherit;
+        background: #243140;
+        color: #e8edf2;
+        border: 1px solid #36485a;
+        border-radius: 6px;
+        padding: 6px 10px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #2d3e51;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      li {
+        padding: 7px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 12.5px;
+        word-break: break-all;
+      }
+      li:hover {
+        background: #22303e;
+      }
+      li.on {
+        background: #3a4f66;
+      }
+      li .flag-new {
+        font-style: normal;
+        font-size: 10px;
+        font-weight: 700;
+        background: #e0a526;
+        color: #1b1b1b;
+        border-radius: 3px;
+        padding: 0 4px;
+        margin-left: 6px;
+      }
+      li .tags {
+        display: block;
+        color: #f0c674;
+        font-size: 11px;
+        margin-top: 2px;
+      }
+      .tagbox {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 10px;
+        padding: 8px;
+        border: 1px solid #2c3a48;
+        border-radius: 8px;
+      }
+      .tagbox input,
+      .tagbox select {
+        font: inherit;
+        background: #101820;
+        color: #e8edf2;
+        border: 1px solid #36485a;
+        border-radius: 6px;
+        padding: 6px 8px;
+        box-sizing: border-box;
+        width: 100%;
+      }
+      .tagbox .row {
+        margin: 0;
+      }
+      .jogo {
+        display: grid;
+        gap: 6px;
+      }
+      .jogo label {
+        font-size: 12.5px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+      }
+      .jogo input[type='checkbox'] {
+        width: auto;
+      }
+      .tipos {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 10px;
+      }
+      .tipos button {
+        padding: 3px 7px;
+        font-size: 12px;
+      }
+      .tipos button.on {
+        background: #3a4f66;
+        border-color: #5a7592;
+      }
+      .parametros summary {
+        cursor: pointer;
+        font-size: 13px;
+        margin: 6px 0;
+      }
+      .parametros details {
+        margin-left: 8px;
+      }
+      .param {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        margin: 3px 0;
+      }
+      .param input {
+        width: 90px;
+        font: inherit;
+        background: #101820;
+        color: #e8edf2;
+        border: 1px solid #36485a;
+        border-radius: 6px;
+        padding: 3px 6px;
+      }
+      li small {
+        display: block;
+        color: #8fa1b3;
+        font-size: 11px;
+      }
+      .info {
+        font-size: 12px;
+        color: #9fb0c0;
+        margin-top: 10px;
+        line-height: 1.5;
+      }
+      main {
+        position: relative;
+      }
+      model-viewer {
+        width: 100%;
+        height: 100%;
+        background: radial-gradient(circle at 50% 35%, #34485c, #1b2530 70%);
+        --poster-color: transparent;
+      }
+      #msg {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        font-size: 13px;
+        background: rgba(0, 0, 0, 0.45);
+        padding: 6px 10px;
+        border-radius: 6px;
+        pointer-events: none;
+      }
+      @media (max-width: 720px) {
+        body {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto 1fr auto;
+        }
+        aside {
+          max-height: 40vh;
+          border-right: 0;
+          border-bottom: 1px solid #2c3a48;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <h1>Visualizador de GLB</h1>
+      <div class="drop" id="drop">Clique aqui ou arraste os arquivos .glb<br />(pode selecionar vários de uma vez)</div>
+      <input type="file" id="file" accept=".glb,.gltf" multiple />
+      <div class="row">
+        <button id="prev" title="Anterior (seta para cima)">◀ Anterior</button>
+        <button id="next" title="Próximo (seta para baixo)">Próximo ▶</button>
+        <button id="clear" title="Remover todos">Limpar</button>
+      </div>
+      <div class="row">
+        <button id="spin" title="Gira o modelo sozinho">Girar</button>
+        <select id="light" title="Iluminação">
+          <option value="neutral">Neutra</option>
+          <option value="soft">Suave</option>
+          <option value="none">Sem ambiente</option>
+        </select>
+      </div>
+      <div class="tipos" id="tipoFilter" title="Filtrar por tipo"></div>
+      <div class="row">
+        <input id="busca" type="search" placeholder="Buscar (tecla /)" title="Filtra pelo nome do arquivo" />
+        <select id="situacao" title="Situação no jogo">
+          <option value="">Todos</option>
+          <option value="jogo">No jogo</option>
+          <option value="fora">Fora do jogo</option>
+          <option value="monstros">Monstros (aba Monstros)</option>
+          <option value="novos">Novos</option>
+        </select>
+      </div>
+      <div class="info" id="contagem"></div>
+      <ul id="list"></ul>
+      <div class="info" id="info">
+        Dica: no seletor de arquivos use Ctrl+A para escolher todos os GLB da pasta meshy. Arraste o mouse para girar,
+        roda para zoom, Shift+arrastar para mover.
+      </div>
+    </aside>
+    <main>
+      <model-viewer
+        id="viewer"
+        camera-controls
+        shadow-intensity="0.8"
+        exposure="1"
+        environment-image="neutral"
+        tone-mapping="aces"
+        interaction-prompt="none"
+        alt="Modelo 3D"
+      ></model-viewer>
+      <div id="msg" hidden></div>
+    </main>
+    <aside class="painel" id="painel">
+      <h1>Modelo selecionado</h1>
+      <div class="tagbox" id="tagbox">
+        <label style="font-size: 12px; color: #9fb0c0">Etiquetas do modelo selecionado</label>
+        <select id="tipoIn" title="Tipo do modelo"></select>
+        <div class="jogo">
+          <label><input type="checkbox" id="usoJogo" /> Vai para o jogo (editor)</label>
+          <select id="abaIn" title="Aba do menu do editor onde o modelo aparece"></select>
+          <label><input type="checkbox" id="solidoIn" /> Sólido (o jogador não atravessa)</label>
+          <select id="destinoIn" title="Para qual camada o portal leva" hidden></select>
+        </div>
+        <input id="tagIn" placeholder="ex: musgo, cristal, ruína" />
+        <div class="row">
+          <button id="tagSave" title="Salva as etiquetas deste modelo (Enter também)">Salvar etiquetas</button>
+          <button id="tagExport" title="Baixa etiquetas.json com todas as etiquetas">Exportar</button>
+        </div>
+        <select id="tagFilter" title="Mostrar só modelos com esta etiqueta">
+          <option value="">Todas as etiquetas</option>
+        </select>
+      </div>
+      <details id="parametros" class="parametros">
+        <summary>Parâmetros de jogo</summary>
+        <div id="parametrosBox"></div>
+      </details>
+      <div class="info">Escolha um modelo na lista para editar etiquetas, tipo e uso no jogo.</div>
+    </aside>
+
+    <script src="glb-lista.js"></script>
+    <script>
+      const viewer = document.getElementById('viewer');
+      const list = document.getElementById('list');
+      const fileInput = document.getElementById('file');
+      const drop = document.getElementById('drop');
+      const msg = document.getElementById('msg');
+      const info = document.getElementById('info');
+      const TAGS_KEY = 'visualizador-etiquetas';
+      const tagIn = document.getElementById('tagIn');
+      const tagFilter = document.getElementById('tagFilter');
+      /** Etiquetas por modelo: { chave: ['tag', ...] }. Fica no navegador (localStorage) e pode ser exportado. */
+      let tags = {};
+      try {
+        tags = JSON.parse(localStorage.getItem(TAGS_KEY) || '{}');
+      } catch {
+        tags = {};
+      }
+      const saveTags = () => {
+        try {
+          localStorage.setItem(TAGS_KEY, JSON.stringify(tags));
+        } catch {}
+        salvarNoArquivo();
+      };
+      const parseTags = (s) => [
+        ...new Set(
+          s
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ),
+      ];
+      const TIPOS = ['Planta', 'Pedra', 'Criatura', 'Construção', 'Arma', 'Portal', 'Personagem', 'Outro'];
+      const TIPOS_KEY = 'visualizador-tipos';
+      const tipoIn = document.getElementById('tipoIn');
+      const tipoFilter = document.getElementById('tipoFilter');
+      let tipos = {};
+      try {
+        tipos = JSON.parse(localStorage.getItem(TIPOS_KEY) || '{}');
+      } catch {
+        tipos = {};
+      }
+      const saveTipos = () => {
+        try {
+          localStorage.setItem(TIPOS_KEY, JSON.stringify(tipos));
+        } catch {}
+        salvarNoArquivo();
+      };
+      let tipoAtivo = '';
+      /** Abas do menu do editor do jogo (mesmos ids de EditorPanel.ts). */
+      const ABAS = [
+        ['terrain', 'Terreno'],
+        ['paint', 'Pintar'],
+        ['trees', 'Árvores'],
+        ['plants', 'Plantas'],
+        ['rocks', 'Rochas'],
+        ['build', 'Construções'],
+        ['blocks', 'Blocos'],
+        ['creatures', 'Monstros'],
+        ['collectibles', 'Coletáveis'],
+        ['portals', 'Portais'],
+      ];
+      const abaIn = document.getElementById('abaIn');
+      const usoJogo = document.getElementById('usoJogo');
+      const JOGO_KEY = 'visualizador-jogo';
+      let jogo = {};
+      try {
+        jogo = JSON.parse(localStorage.getItem(JOGO_KEY) || '{}');
+      } catch {
+        jogo = {};
+      }
+      const saveJogo = () => {
+        try {
+          localStorage.setItem(JOGO_KEY, JSON.stringify(jogo));
+        } catch {}
+        salvarNoArquivo();
+      };
+      /** Com o servidor do visualizador (npm run visualizador), cada mudança vai para assets-src/meshy/etiquetas.json. */
+      let salvarTimer = 0;
+      function salvarNoArquivo() {
+        clearTimeout(salvarTimer);
+        salvarTimer = setTimeout(() => {
+          fetch('/etiquetas', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ etiquetas: tags, tipos, jogo, parametros }),
+          }).catch(() => {});
+        }, 250);
+      }
+      /** Se existe etiquetas.json na pasta, ele vale mais que o que ficou no navegador. */
+      function carregarDoArquivo() {
+        return fetch('etiquetas.json', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!d) return;
+            tags = d.etiquetas ?? tags;
+            tipos = d.tipos ?? tipos;
+            jogo = d.jogo ?? jogo;
+            parametros = mesclarParametros(d.parametros);
+            try {
+              localStorage.setItem(PAR_KEY, JSON.stringify(parametros));
+            } catch {}
+            try {
+              localStorage.setItem(TAGS_KEY, JSON.stringify(tags));
+              localStorage.setItem(TIPOS_KEY, JSON.stringify(tipos));
+              localStorage.setItem(JOGO_KEY, JSON.stringify(jogo));
+            } catch {}
+          })
+          .catch(() => {});
+      }
+      /** Parâmetros de jogo editáveis: monstros, tamanhos e quantidade dos coletáveis. Vão para shared/parametros-jogo.ts. */
+      const PAR_PADRAO = {
+        monstros: {
+          'golem-cristal': {
+            maxHp: 160,
+            damage: 14,
+            speed: 2.4,
+            attackRange: 1.8,
+            attackCooldownMs: 1500,
+            comportamento: 'reage',
+          },
+          'golem-pedra': {
+            maxHp: 220,
+            damage: 18,
+            speed: 1.8,
+            attackRange: 1.9,
+            attackCooldownMs: 1900,
+            comportamento: 'reage',
+          },
+          'aranha-gelo': {
+            maxHp: 80,
+            damage: 9,
+            speed: 4.0,
+            attackRange: 1.4,
+            attackCooldownMs: 900,
+            comportamento: 'reage',
+          },
+          'criatura-folha': {
+            maxHp: 100,
+            damage: 10,
+            speed: 3.0,
+            attackRange: 1.6,
+            attackCooldownMs: 1100,
+            comportamento: 'reage',
+          },
+          'lagarto-brasa': {
+            maxHp: 110,
+            damage: 16,
+            speed: 3.4,
+            attackRange: 1.7,
+            attackCooldownMs: 1000,
+            comportamento: 'reage',
+          },
+          umbraelys: {
+            maxHp: 300,
+            damage: 24,
+            speed: 3.2,
+            attackRange: 2.0,
+            attackCooldownMs: 1300,
+            comportamento: 'reage',
+          },
+          'filhote-ametista': {
+            maxHp: 70,
+            damage: 7,
+            speed: 3.2,
+            attackRange: 1.5,
+            attackCooldownMs: 1000,
+            comportamento: 'reage',
+          },
+        },
+        tamanhos: { pequeno: 1, medio: 2, grande: 3 },
+        coletaveis: {
+          amber_shard: 1,
+          fungal_spore: 2,
+          bone_fragment: 1,
+          energy_tonic: 1,
+          cave_pearl: 1,
+          coracao_azure: 1,
+        },
+      };
+      const PAR_NOMES = {
+        'golem-cristal': 'Golem de cristal',
+        'golem-pedra': 'Golem de pedra',
+        'aranha-gelo': 'Aranha de gelo',
+        'criatura-folha': 'Criatura de folha',
+        'lagarto-brasa': 'Lagarto de brasa',
+        umbraelys: 'Umbraelys',
+        'filhote-ametista': 'Filhote de ametista',
+        amber_shard: 'Fragmento de Âmbar',
+        fungal_spore: 'Esporo Fúngico',
+        bone_fragment: 'Fragmento de Osso',
+        energy_tonic: 'Tônico de Energia',
+        cave_pearl: 'Pérola da Caverna',
+        coracao_azure: 'Coração Azure',
+      };
+      const PAR_CAMPOS = {
+        maxHp: 'Vida',
+        damage: 'Dano',
+        speed: 'Velocidade',
+        attackRange: 'Alcance',
+        attackCooldownMs: 'Intervalo (ms)',
+      };
+      const PAR_KEY = 'visualizador-parametros';
+      function mesclarParametros(d) {
+        const out = JSON.parse(JSON.stringify(PAR_PADRAO));
+        if (!d || typeof d !== 'object') return out;
+        for (const kind of Object.keys(out.monstros)) Object.assign(out.monstros[kind], d.monstros?.[kind] ?? {});
+        out.modelos = d.modelos && typeof d.modelos === 'object' ? d.modelos : {};
+        for (const g of ['tamanhos', 'coletaveis'])
+          for (const k of Object.keys(out[g])) if (typeof d[g]?.[k] === 'number') out[g][k] = d[g][k];
+        return out;
+      }
+      const FICHA_PADRAO = {
+        maxHp: 100,
+        damage: 10,
+        speed: 2.4,
+        attackRange: 1.6,
+        attackCooldownMs: 1000,
+        comportamento: 'reage',
+      };
+      /** Como o monstro age: ataca do nada, só revida depois de apanhar, ou nunca ataca. */
+      const COMPORTAMENTOS = [
+        ['agressivo', 'Ataca quem chegar perto (do nada)'],
+        ['reage', 'Só ataca quando é atacado'],
+        ['passivo', 'Nunca ataca (nem revida)'],
+      ];
+      let parametros = mesclarParametros(null);
+      try {
+        parametros = mesclarParametros(JSON.parse(localStorage.getItem(PAR_KEY) || 'null'));
+      } catch {}
+      function salvarParametros() {
+        try {
+          localStorage.setItem(PAR_KEY, JSON.stringify(parametros));
+        } catch {}
+        salvarNoArquivo();
+      }
+      function campoNumero(rotulo, valor, aoMudar) {
+        const l = document.createElement('label');
+        l.className = 'param';
+        l.textContent = rotulo;
+        const i = document.createElement('input');
+        i.type = 'number';
+        i.step = 'any';
+        i.value = valor;
+        i.addEventListener('change', () => {
+          const n = Number(i.value);
+          if (Number.isFinite(n)) {
+            aoMudar(n);
+            salvarParametros();
+          }
+        });
+        l.append(i);
+        return l;
+      }
+      function renderParametros() {
+        const box = document.getElementById('parametrosBox');
+        box.innerHTML = '';
+        if (current >= 0) {
+          const m = models[current];
+          const sec = document.createElement('details');
+          sec.open = true;
+          sec.innerHTML = '<summary>Monstro: ' + m.name + '</summary>';
+          // Cada tipo de monstro tem a sua ficha (parametros.monstros[tipo]), igual à que o jogo usa.
+          const tipo = m.key.replace(/^originais\//, '').replace(/\.glb$/i, '');
+          const ficha = parametros.monstros[tipo] ?? (parametros.monstros[tipo] = { ...FICHA_PADRAO });
+          const comp = document.createElement('label');
+          comp.className = 'param';
+          comp.textContent = 'Comportamento';
+          const sel = document.createElement('select');
+          sel.title = 'Quando o monstro ataca';
+          for (const [valor, rotulo] of COMPORTAMENTOS) {
+            const o = document.createElement('option');
+            o.value = valor;
+            o.textContent = rotulo;
+            sel.append(o);
+          }
+          sel.value = ficha.comportamento ?? 'reage';
+          sel.addEventListener('change', () => {
+            ficha.comportamento = sel.value;
+            salvarParametros();
+          });
+          comp.append(sel);
+          sec.append(comp);
+          for (const campo of Object.keys(PAR_CAMPOS)) {
+            sec.append(
+              campoNumero(PAR_CAMPOS[campo], ficha[campo], (n) => {
+                ficha[campo] = n;
+              }),
+            );
+          }
+          box.append(sec);
+        } else {
+          const aviso = document.createElement('div');
+          aviso.className = 'info';
+          aviso.textContent = 'Selecione um GLB na lista para editar vida, dano, velocidade, alcance e intervalo dele.';
+          box.append(aviso);
+        }
+        const tam = document.createElement('details');
+        tam.innerHTML = '<summary>Tamanhos (multiplicador)</summary>';
+        for (const t of Object.keys(parametros.tamanhos))
+          tam.append(
+            campoNumero(t, parametros.tamanhos[t], (n) => {
+              parametros.tamanhos[t] = n;
+            }),
+          );
+        box.append(tam);
+        const col = document.createElement('details');
+        col.innerHTML = '<summary>Coletáveis (quantidade base)</summary>';
+        for (const k of Object.keys(parametros.coletaveis))
+          col.append(
+            campoNumero(PAR_NOMES[k], parametros.coletaveis[k], (n) => {
+              parametros.coletaveis[k] = n;
+            }),
+          );
+        box.append(col);
+      }
+      const abaNome = (id) => (ABAS.find((a) => a[0] === id) || [])[1] || id;
+      /** Camadas para onde um portal pode levar (mesmos ids de level.ts; só camadas 1 a 3). */
+      const DESTINOS = [
+        ['1', 'Camada 1 · Grutas de Fungos'],
+        ['2', 'Camada 2 · Ilhas Suspensas'],
+        ['3', 'Camada 3 · Cidadela do Cânion Carmesim'],
+      ];
+      const destinoIn = document.getElementById('destinoIn');
+      const solidoIn = document.getElementById('solidoIn');
+      const nomeDestino = (id) => (DESTINOS.find((d) => d[0] === id) || [])[1];
+      const syncDestino = () => {
+        destinoIn.hidden = abaIn.value !== 'portals';
+      };
+      const buscaIn = document.getElementById('busca');
+      const situacaoIn = document.getElementById('situacao');
+      const contagemEl = document.getElementById('contagem');
+      const semAcento = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+      const matchesFilter = (m) => {
+        const termo = semAcento(buscaIn.value.trim());
+        const sit = situacaoIn.value;
+        const noJogo = !!jogo[m.key]?.usar;
+        return (
+          (!termo || semAcento(m.key).includes(termo)) &&
+          (!sit ||
+            (sit === 'jogo' && noJogo) ||
+            (sit === 'fora' && !noJogo) ||
+            (sit === 'monstros' && jogo[m.key]?.aba === 'creatures') ||
+            (sit === 'novos' && m.isNew)) &&
+          (!tagFilter.value || (tags[m.key] || []).includes(tagFilter.value)) &&
+          (!tipoAtivo || tipos[m.key] === tipoAtivo)
+        );
+      };
+
+      /** @type {{name: string, size: number, url: string}[]} */
+      const models = [];
+      let current = -1;
+
+      // Modelos da pasta (glb-lista.js, gerado por gerar-lista.mjs). Precisa de servidor local.
+      function loadFolderList() {
+        const lista = globalThis.GLB_LISTA ?? [];
+        for (const item of lista) {
+          const folder = item.path.includes('/') ? item.path.split('/')[0] + ' · ' : '';
+          models.push({
+            name: folder + item.path.split('/').pop(),
+            size: item.size,
+            url: encodeURI(item.path),
+            isNew: !!item.new,
+            key: item.path,
+          });
+        }
+        if (location.protocol === 'file:') {
+          showMsg(
+            'Abra pelo servidor do visualizador: no terminal, na raiz do projeto, rode "npm run visualizador" e acesse http://localhost:5180/visualizador.html',
+          );
+          return;
+        }
+        if (models.length) select(0);
+        else showMsg('Lista vazia. Rode: node gerar-lista.mjs');
+      }
+
+      const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1024).toFixed(0) + ' KB');
+
+      function showMsg(text) {
+        msg.textContent = text;
+        msg.hidden = !text;
+      }
+
+      function renderList() {
+        renderTipoFilter();
+        list.innerHTML = '';
+        models.forEach((m, i) => {
+          const li = document.createElement('li');
+          li.className = i === current ? 'on' : '';
+          if (!matchesFilter(m)) li.hidden = true;
+          li.innerHTML = '';
+          const name = document.createElement('span');
+          name.textContent = m.name;
+          const size = document.createElement('small');
+          size.textContent = fmtSize(m.size);
+          li.append(name, size);
+          const noJogo = jogo[m.key]?.usar
+            ? 'no jogo: ' +
+              abaNome(jogo[m.key].aba) +
+              (jogo[m.key].destino ? ' → ' + nomeDestino(jogo[m.key].destino) : '')
+            : '';
+          if (tipos[m.key] || tags[m.key]?.length || noJogo) {
+            const t = document.createElement('span');
+            t.className = 'tags';
+            t.textContent = [tipos[m.key], ...(tags[m.key] || []), noJogo].filter(Boolean).join(' · ');
+            li.append(t);
+          }
+          if (m.isNew) {
+            const flag = document.createElement('em');
+            flag.className = 'flag-new';
+            flag.textContent = 'NEW';
+            li.append(flag);
+          }
+          li.addEventListener('click', () => select(i));
+          list.append(li);
+        });
+        const visiveis = models.filter(matchesFilter).length;
+        contagemEl.textContent =
+          visiveis + ' de ' + models.length + ' modelos' + (visiveis === 0 ? ' (nenhum combina com a busca)' : '');
+      }
+      buscaIn.addEventListener('input', () => renderList());
+      situacaoIn.addEventListener('change', () => renderList());
+      document.addEventListener('keydown', (e) => {
+        if (
+          e.key === '/' &&
+          document.activeElement?.tagName !== 'INPUT' &&
+          document.activeElement?.tagName !== 'TEXTAREA'
+        ) {
+          e.preventDefault();
+          buscaIn.focus();
+        }
+      });
+
+      function renderTipoFilter() {
+        tipoFilter.innerHTML = '';
+        const chips = ['', ...TIPOS];
+        chips.forEach((t) => {
+          const count = models.filter((m) => (t === '' ? true : tipos[m.key] === t)).length;
+          const b = document.createElement('button');
+          b.className = tipoAtivo === t ? 'on' : '';
+          b.textContent = (t || 'Todos') + ' (' + count + ')';
+          b.onclick = () => {
+            tipoAtivo = t;
+            renderTipoFilter();
+            renderList();
+          };
+          tipoFilter.append(b);
+        });
+      }
+
+      function refreshTagUI() {
+        const names = new Set();
+        Object.values(tags).forEach((arr) => arr.forEach((t) => names.add(t)));
+        const keep = tagFilter.value;
+        tagFilter.innerHTML = '<option value="">Todas as etiquetas</option>';
+        [...names]
+          .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+          .forEach((t) => {
+            const o = document.createElement('option');
+            o.value = t;
+            o.textContent = t;
+            tagFilter.append(o);
+          });
+        tagFilter.value = names.has(keep) ? keep : '';
+      }
+
+      function select(i) {
+        if (i < 0 || i >= models.length) return;
+        current = i;
+        if (typeof renderParametros === 'function') renderParametros();
+        const m = models[i];
+        tagIn.value = (tags[m.key] || []).join(', ');
+        tipoIn.value = tipos[m.key] || '';
+        usoJogo.checked = !!jogo[m.key]?.usar;
+        solidoIn.checked = !!jogo[m.key]?.solido;
+        abaIn.value = jogo[m.key]?.aba || 'terrain';
+        destinoIn.value = jogo[m.key]?.destino || '2';
+        syncDestino();
+        showMsg('Carregando ' + m.name + '…');
+        viewer.src = m.url;
+        renderList();
+        document.querySelector('li.on')?.scrollIntoView({ block: 'nearest' });
+      }
+
+      function addFiles(fileList) {
+        const glbs = [...fileList].filter((f) => /\.(glb|gltf)$/i.test(f.name));
+        if (!glbs.length) {
+          showMsg('Nenhum .glb nos arquivos escolhidos.');
+          return;
+        }
+        glbs.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+        const firstNew = models.length;
+        for (const f of glbs) models.push({ name: f.name, size: f.size, url: URL.createObjectURL(f), key: f.name });
+        select(firstNew);
+      }
+
+      viewer.addEventListener('load', () => showMsg(''));
+      viewer.addEventListener('error', (e) => showMsg('Erro ao abrir o modelo: ' + (e.detail?.message ?? '')));
+
+      fileInput.addEventListener('change', () => {
+        addFiles(fileInput.files);
+        fileInput.value = '';
+      });
+      drop.addEventListener('click', () => fileInput.click());
+      drop.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        drop.classList.add('over');
+      });
+      drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+      drop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        drop.classList.remove('over');
+        addFiles(e.dataTransfer.files);
+      });
+      window.addEventListener('dragover', (e) => e.preventDefault());
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        addFiles(e.dataTransfer.files);
+      });
+
+      document.getElementById('prev').onclick = () => select(current - 1);
+      document.getElementById('next').onclick = () => select(current + 1);
+      document.getElementById('clear').onclick = () => {
+        models.forEach((m) => {
+          if (m.url.startsWith('blob:')) URL.revokeObjectURL(m.url);
+        });
+        models.length = 0;
+        current = -1;
+        viewer.removeAttribute('src');
+        renderList();
+        showMsg('');
+      };
+
+      document.getElementById('spin').onclick = (e) => {
+        const on = viewer.hasAttribute('auto-rotate');
+        on ? viewer.removeAttribute('auto-rotate') : viewer.setAttribute('auto-rotate', '');
+        e.target.textContent = on ? 'Girar' : 'Parar';
+      };
+
+      document.getElementById('light').onchange = (e) => {
+        const v = e.target.value;
+        if (v === 'none') viewer.removeAttribute('environment-image');
+        else viewer.setAttribute('environment-image', v);
+        viewer.exposure = v === 'soft' ? 0.8 : 1;
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp') select(current - 1);
+        if (e.key === 'ArrowDown') select(current + 1);
+      });
+
+      function commitTags() {
+        if (current < 0) return;
+        const m = models[current];
+        const novas = parseTags(tagIn.value);
+        if (novas.length) tags[m.key] = novas;
+        else delete tags[m.key];
+        if (tipoIn.value) tipos[m.key] = tipoIn.value;
+        else delete tipos[m.key];
+        if (usoJogo.checked) {
+          jogo[m.key] = { usar: true, aba: abaIn.value, solido: solidoIn.checked };
+          if (abaIn.value === 'portals') jogo[m.key].destino = destinoIn.value;
+        } else delete jogo[m.key];
+        saveJogo();
+        saveTags();
+        saveTipos();
+        renderTipoFilter();
+        refreshTagUI();
+        renderList();
+        showMsg('Etiquetas salvas: ' + (novas.join(', ') || '(nenhuma)'));
+      }
+      document.getElementById('tagSave').onclick = commitTags;
+      tagIn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') commitTags();
+      });
+      tagFilter.onchange = () => renderList();
+      document.getElementById('tagExport').onclick = () => {
+        const blob = new Blob([JSON.stringify({ etiquetas: tags, tipos, jogo, parametros }, null, 1)], {
+          type: 'application/json',
+        });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'etiquetas.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      };
+
+      tipoIn.innerHTML =
+        '<option value="">— sem tipo —</option>' +
+        TIPOS.map((t) => '<option value="' + t + '">' + t + '</option>').join('');
+      abaIn.innerHTML = ABAS.map(([id, nome]) => '<option value="' + id + '">' + nome + '</option>').join('');
+      destinoIn.innerHTML = DESTINOS.map(([id, nome]) => '<option value="' + id + '">' + nome + '</option>').join('');
+      abaIn.addEventListener('change', syncDestino);
+      carregarDoArquivo().finally(() => {
+        renderParametros();
+        loadFolderList();
+        refreshTagUI();
+        renderTipoFilter();
+        renderList();
+      });
+    </script>
+  </body>
+</html>

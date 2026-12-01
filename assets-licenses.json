@@ -1,0 +1,421 @@
+{
+  "allowedLicenses": [
+    "CC0-1.0",
+    "Meshy-Generated",
+    "Obra-Propria"
+  ],
+  "assets": {
+    "camada1/models/creature.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/mundo.glb": {
+      "license": "DESCONHECIDA",
+      "source": "Enviado pelo usuário (mundo.glb, pasta Downloads, 59,6 MB). Otimizado com gltf-transform: simplificado a 40% dos triângulos, texturas WebP 2048, sem compressão. Confirmar a origem e a licença antes de lançar.",
+      "author": ""
+    },
+    "camada1/models/island.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/mage.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy AI (Mage Character Model, 2026-11-10) com animações Mixamo; otimizado com gltf-transform (WebP 1024)",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "personagens/arqueiro.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy AI (Archer, 2026-11-21) sem arco e aljava (scripts/isolar-personagem.mjs), rig e animações pela API do Meshy (scripts/meshy-rig.mjs, tarefas rig:arqueiro/anim:arqueiro em assets-src/meshy/tasks.json); otimizado com gltf-transform (WebP 1024)",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-20"
+    },
+    "camada1/models/merchant.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/mushroom.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/path.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/player.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/portal.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/rock-pile.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/steps.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/tree.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/models/wagon.glb": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/textures/grass.png": {
+      "license": "DESCONHECIDA",
+      "source": ""
+    },
+    "camada1/textures/ground_albedo.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/forrest_ground_01",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/ground_arm.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/forrest_ground_01",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/ground_normal.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/forrest_ground_01",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/pillar_albedo.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/cliff_side",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/pillar_arm.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/cliff_side",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/pillar_normal.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/cliff_side",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/rock_albedo.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/rock_boulder_dry",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/rock_arm.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/rock_boulder_dry",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/rock_normal.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/rock_boulder_dry",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/wall_albedo.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/rock_face",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/wall_arm.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/rock_face",
+      "author": "Poly Haven"
+    },
+    "camada1/textures/wall_normal.jpg": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/rock_face",
+      "author": "Poly Haven"
+    },
+    "icons/creature-aranha-gelo.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/aranha-gelo.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/creature-criatura-folha.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/criatura-folha.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/creature-golem-cristal.png": {
+      "license": "CC0-1.0",
+      "source": "Renderizado no jogo a partir de meshy/golem-cristal.glb",
+      "author": "plusjiazi (comunidade Meshy)"
+    },
+    "icons/creature-golem-pedra.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/golem-pedra.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-ambar-cristais.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/ambar-cristais.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-arbusto-redondo.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/arbusto-redondo.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-arco-pedra.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/arco-pedra.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-arvore-retorcida.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/arvore-retorcida.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-casa-toco.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/casa-toco.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-cave-rock-a.png": {
+      "license": "CC0-1.0",
+      "source": "Renderizado no jogo a partir de props/ (Poly Haven)",
+      "author": "Poly Haven"
+    },
+    "icons/prop-cave-rock-b.png": {
+      "license": "CC0-1.0",
+      "source": "Renderizado no jogo a partir de props/ (Poly Haven)",
+      "author": "Poly Haven"
+    },
+    "icons/prop-cerejeira-bonsai.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/cerejeira-bonsai.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-dead-trunk.png": {
+      "license": "CC0-1.0",
+      "source": "Renderizado no jogo a partir de props/ (Poly Haven)",
+      "author": "Poly Haven"
+    },
+    "icons/prop-fern.png": {
+      "license": "CC0-1.0",
+      "source": "Renderizado no jogo a partir de props/ (Poly Haven)",
+      "author": "Poly Haven"
+    },
+    "icons/prop-pilar-musgo.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/pilar-musgo.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-pilar-sinos.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/pilar-sinos.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-placa.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/placa.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-ponte-madeira.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/ponte-madeira.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-portal-runico.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/portal-runico.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-rocha-penhasco.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/rocha-penhasco.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-shrub.png": {
+      "license": "CC0-1.0",
+      "source": "Renderizado no jogo a partir de props/ (Poly Haven)",
+      "author": "Poly Haven"
+    },
+    "icons/prop-toco.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/toco.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/prop-torre.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/torre.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/tree-blossom.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/cerejeira-bonsai.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/tree-broadleaf.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/arvore-retorcida.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "icons/tree-bush-leafy.png": {
+      "license": "Meshy-Generated",
+      "source": "Renderizado no jogo a partir de meshy/arbusto-redondo.glb",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
+    "meshy/ambar-cristais.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdf9-6f16-71eb-a1e4-9ab9f41a3b8c), imagem assets-src/meshy/ambar-cristais",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/aranha-gelo.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1be00-5578-72bb-b6bd-de7e89255145), imagem assets-src/meshy/aranha-gelo",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/arbusto-redondo.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdfe-5771-7582-84b9-7be4e8bea394), imagem assets-src/meshy/arbusto-redondo",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/arco-pedra.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdef-b4ce-74f3-9d2e-421a206c3bd5), imagem assets-src/meshy/arco-pedra",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/arvore-retorcida.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdfb-f1f5-76ef-a455-9b0bcf2ed150), imagem assets-src/meshy/arvore-retorcida",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/casa-toco.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdf7-70e7-7064-bacf-4699f68e9764), imagem assets-src/meshy/casa-toco",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/cerejeira-bonsai.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdfb-f1ee-7324-aec2-dfa0de8c4eab), imagem assets-src/meshy/cerejeira-bonsai",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/criatura-folha.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdfe-560f-75b8-8ded-297c93c7be0b), imagem assets-src/meshy/criatura-folha",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/golem-cristal.glb": {
+      "license": "CC0-1.0",
+      "source": "https://www.meshy.ai/pt-BR/posts/%E6%BA%90%E6%99%B6%E6%B1%A1%E6%9F%93%E6%80%AA%E5%85%BD-01a12aa4-9cd7-757b-a17f-d9b44a0aa4b8 (reduzido de 1 milhão para 20 mil triângulos; cristais recoloridos para âmbar)",
+      "author": "plusjiazi (comunidade Meshy)",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/golem-pedra.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdfe-5614-744b-8c25-86decbe06711), imagem assets-src/meshy/golem-pedra",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/pilar-musgo.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdf9-6f16-7450-8bcf-3c7da756f309), imagem assets-src/meshy/pilar-musgo",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/pilar-sinos.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdef-b4cb-7688-bbf0-af78d51ff09d), imagem assets-src/meshy/pilar-sinos",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/placa.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdee-62bd-750f-a6f9-826e30328878), imagem assets-src/meshy/placa",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/ponte-madeira.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdf9-6daa-76b7-830e-2f2845a306fa), imagem assets-src/meshy/ponte-madeira",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/portal-runico.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdef-b4ce-750e-a5eb-82aad3db64e9), imagem assets-src/meshy/portal-runico",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/rocha-penhasco.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdfb-f082-710b-b1b9-de8c3e9c3773), imagem assets-src/meshy/rocha-penhasco",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/toco.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdf7-724f-709a-9961-32eb1bb727c0), imagem assets-src/meshy/toco",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "meshy/torre.glb": {
+      "license": "Meshy-Generated",
+      "source": "Meshy image-to-3D (tarefa 01a1bdf7-7253-7446-a1f5-f26e73402b48), imagem assets-src/meshy/torre",
+      "author": "Gerado com Meshy pela conta do projeto",
+      "retrieved": "2026-11-09"
+    },
+    "props/cave-rock-a.glb": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/moon_rock_02",
+      "author": "Poly Haven",
+      "retrieved": "2026-11-06"
+    },
+    "props/cave-rock-b.glb": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/moon_rock_06",
+      "author": "Poly Haven",
+      "retrieved": "2026-11-06"
+    },
+    "props/dead-trunk.glb": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/dead_quiver_trunk",
+      "author": "Poly Haven",
+      "retrieved": "2026-11-06"
+    },
+    "props/fern.glb": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/fern_02",
+      "author": "Poly Haven",
+      "retrieved": "2026-11-06"
+    },
+    "props/shrub.glb": {
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/shrub_03",
+      "author": "Poly Haven",
+      "retrieved": "2026-11-06"
+    },
+    "camada1/mapa.webp": {
+      "license": "DESCONHECIDA",
+      "source": "Pintado por scripts/pintar-mapa-camada1.ts a partir do terreno do jogo; o contorno da ilha segue a imagem de referência enviada pelo usuário (assets-src/mapa). Confirmar a origem da referência antes de lançar.",
+      "author": ""
+    },
+    "camada1/textures/pintado-chao.webp": {
+      "license": "Obra-Propria",
+      "source": "Gerada por código do projeto (scripts/pintar-texturas-camada1.mjs), sem imagem de terceiros.",
+      "author": "Projeto Âmbar"
+    },
+    "camada1/textures/pintado-rocha.webp": {
+      "license": "Obra-Propria",
+      "source": "Gerada por código do projeto (scripts/pintar-texturas-camada1.mjs), sem imagem de terceiros.",
+      "author": "Projeto Âmbar"
+    },
+    "camada1/textures/pintado-nuvens.webp": {
+      "license": "Obra-Propria",
+      "source": "Gerada por código do projeto (scripts/pintar-nuvens.mjs), sem imagem de terceiros.",
+      "author": "Projeto Âmbar"
+    }
+  }
+}

@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Âmbar: Arquipélago</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Cinzel:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <canvas id="game" tabindex="0"></canvas>
+
+    <!-- Tela de entrada: loja de um único personagem jogável -->
+    <div id="join" class="overlay">
+      <form id="join-form" class="emb-home">
+        <header class="emb-head">
+          <div class="emb-marca">ÂMBAR <span>Arquipélago</span></div>
+          <div class="emb-titulo">Jogar</div>
+          <div class="emb-user">
+            <div id="auth-user" class="emb-conta" hidden>
+              <span>Explorador:</span> <strong id="auth-user-name"></strong>
+              <button type="button" id="logout" class="link-button">Trocar de conta</button>
+            </div>
+            <div id="auth-guest" class="emb-conta">
+              <span>Explorador:</span> <strong id="card-nome">Explorador</strong>
+            </div>
+          </div>
+        </header>
+
+        <div class="emb-sub">
+          Escolha seu personagem e explore as <b>cinco camadas</b> do arquipélago · até 5 jogadores na equipe.
+        </div>
+
+        <div class="emb-carwrap">
+          <div class="emb-car">
+            <div
+              class="emb-tile sel"
+              data-class="vanguard"
+              role="button"
+              tabindex="0"
+              title="Vanguarda · corpo a corpo, resistente, usa âmbar"
+            >
+              <div class="emb-box" style="background: linear-gradient(160deg, #2c5d9b, #142a4c)">
+                <div class="emb-nome">Vanguarda</div>
+                <div class="emb-sb">Personagem <em>Grátis</em></div>
+              </div>
+              <svg class="emb-art" viewBox="0 0 160 200" aria-hidden="true">
+                <defs>
+                  <radialGradient id="aura" cx="50%" cy="40%" r="60%">
+                    <stop offset="0" stop-color="#7fd0ff" stop-opacity="0.55" />
+                    <stop offset="1" stop-color="#7fd0ff" stop-opacity="0" />
+                  </radialGradient>
+                </defs>
+                <circle cx="80" cy="90" r="78" fill="url(#aura)" />
+                <path d="M40 186 Q34 110 80 80 Q126 110 120 186 Z" fill="#2c5d9b" stroke="#0a1628" stroke-width="3" />
+                <path d="M58 92 L80 30 L102 92 Z" fill="#3b6cb0" stroke="#0a1628" stroke-width="3" />
+                <ellipse cx="80" cy="94" rx="28" ry="7" fill="#3b6cb0" stroke="#0a1628" stroke-width="3" />
+                <circle cx="80" cy="104" r="16" fill="#f2d2b0" stroke="#0a1628" stroke-width="2" />
+                <circle cx="74" cy="102" r="2.4" fill="#0a1628" />
+                <circle cx="86" cy="102" r="2.4" fill="#0a1628" />
+                <path
+                  d="M62 132 L80 150 L98 132"
+                  fill="none"
+                  stroke="#f7d774"
+                  stroke-width="4"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </div>
+            <div
+              class="emb-tile"
+              data-class="tracker"
+              role="button"
+              tabindex="0"
+              title="Rastreador · arqueiro, ataque à distância"
+            >
+              <div class="emb-box" style="background: linear-gradient(160deg, #ff7a3d, #c2262e)">
+                <div class="emb-nome">Rastreador</div>
+                <div class="emb-sb">Personagem <em>Grátis</em></div>
+              </div>
+            </div>
+            <div class="emb-tile bloq" aria-hidden="true">
+              <div class="emb-box" style="background: linear-gradient(160deg, #6fd46a, #1f7a3a)">
+                <div class="emb-nome">Geomante</div>
+                <div class="emb-sb">Em breve</div>
+              </div>
+            </div>
+            <div class="emb-tile bloq" aria-hidden="true">
+              <div class="emb-box" style="background: linear-gradient(160deg, #ff6fb5, #7b2cbf)">
+                <div class="emb-nome">Xamã</div>
+                <div class="emb-sb">Em breve</div>
+              </div>
+            </div>
+            <div class="emb-tile bloq" aria-hidden="true">
+              <div class="emb-box" style="background: linear-gradient(160deg, #ffd84d, #e08a00)">
+                <div class="emb-nome">Domador</div>
+                <div class="emb-sb">Em breve</div>
+              </div>
+            </div>
+          </div>
+          <div class="emb-desc" id="class-desc">
+            Vanguarda · corpo a corpo, resistente, usa âmbar para se fortalecer. Disponível agora.
+          </div>
+          <input type="radio" name="playerClass" value="vanguard" checked hidden id="player-class" />
+        </div>
+
+        <footer class="emb-foot">
+          <div class="emb-cred">
+            WASD mover · Espaço pular · Shift correr · Clique esquerdo usa a ferramenta · Q R Z X magias · P convida
+            para a equipe · I inventário · Esc soltar o mouse
+          </div>
+          <div class="emb-entrada">
+            <div id="auth-fields" class="emb-login">
+              <input id="name" name="name" maxlength="16" autocomplete="username" placeholder="Usuário" required />
+              <input
+                id="password"
+                name="password"
+                type="password"
+                maxlength="100"
+                autocomplete="current-password"
+                placeholder="Senha (mínimo 8)"
+                required
+              />
+              <label class="register-row"><input id="register" type="checkbox" /> Criar conta nova</label>
+            </div>
+            <button type="submit" class="emb-jogar">JOGAR</button>
+            <p id="join-error" class="error" role="alert"></p>
+          </div>
+        </footer>
+      </form>
+    </div>
+
+    <!-- HUD -->
+    <div id="hud" hidden>
+      <div class="hud-status">
+        <div class="emblem frame-round">
+          <span id="class-badge">–</span>
+          <b id="level-badge" class="level-badge" title="Nível">1</b>
+        </div>
+        <div class="bars">
+          <div class="bar frame-bar hp">
+            <div id="hp-fill" class="fill"></div>
+            <span id="hp-text"></span>
+          </div>
+          <div class="bar frame-bar energy">
+            <div id="energy-fill" class="fill"></div>
+            <span id="energy-text"></span>
+          </div>
+          <div class="bar frame-bar xp" title="Experiência">
+            <div id="xp-fill" class="fill"></div>
+            <span id="xp-text"></span>
+          </div>
+          <div id="xp-gain" class="xp-gain"></div>
+        </div>
+      </div>
+
+      <div class="hud-info frame panel">
+        <div class="layer" id="layer-label">Camada 1 · Grutas de Fungos</div>
+        <div>Classe: <strong id="class-name">–</strong></div>
+        <div>Pepitas: <strong id="pepitas">0</strong></div>
+        <div>Jogadores na camada: <strong id="players">0</strong></div>
+        <div>Ping: <strong id="ping">–</strong> · <span id="fps">–</span> FPS</div>
+      </div>
+
+      <div id="inventory" class="inventory" hidden>
+        <div class="inventory-box frame panel">
+          <h3>Inventário</h3>
+          <div id="inventory-grid" class="inventory-grid"></div>
+          <div class="context-hint">I ou Esc para fechar</div>
+        </div>
+      </div>
+
+      <div id="quest" class="quest frame panel" hidden>
+        <div id="quest-title" class="quest-title"></div>
+        <div id="quest-desc" class="quest-desc"></div>
+        <ul id="quest-list" class="quest-list"></ul>
+        <div id="quest-reward" class="quest-reward"></div>
+      </div>
+
+      <div id="killfeed" class="killfeed" aria-live="polite"></div>
+
+      <div id="party-panel" class="party-panel" hidden></div>
+      <div id="party-invite" class="party-invite" hidden>
+        <strong id="party-invite-from"></strong> convidou você para a equipe.
+        <span><kbd>Y</kbd> aceitar · <kbd>N</kbd> recusar</span>
+      </div>
+
+      <div id="worldmap" class="worldmap" hidden>
+        <canvas id="worldmap-canvas" width="720" height="900"></canvas>
+        <div id="worldmap-hint" class="worldmap-hint">Mapa · roda: zoom · arrastar: mover · M para fechar</div>
+      </div>
+
+      <canvas id="minimap" class="minimap" width="400" height="400"></canvas>
+
+      <div class="spell-bar">
+        <div id="spell-1" class="ability spell frame-bar">
+          <span class="key">Q</span><span class="name"></span><span class="cd"></span>
+        </div>
+        <div id="spell-2" class="ability spell frame-bar">
+          <span class="key">R</span><span class="name"></span><span class="cd"></span>
+        </div>
+        <div id="spell-3" class="ability spell frame-bar">
+          <span class="key">Z</span><span class="name"></span><span class="cd"></span>
+        </div>
+        <div id="spell-4" class="ability spell frame-bar">
+          <span class="key">X</span><span class="name"></span><span class="cd"></span>
+        </div>
+      </div>
+
+      <div class="tool-bar">
+        <div id="toolbar" class="toolbar"></div>
+      </div>
+
+      <div class="crosshair" aria-hidden="true"></div>
+
+      <div id="lock-hint" class="lock-hint frame panel">Clique na tela para jogar</div>
+
+      <div id="interact-hint" class="interact-hint frame panel" hidden>Pressione <kbd>E</kbd> para negociar</div>
+
+      <div id="death-overlay" class="death-overlay" hidden>
+        <div class="frame panel">
+          <h2>Você morreu</h2>
+          <p id="respawn-countdown"></p>
+        </div>
+      </div>
+
+      <div id="transition-overlay" class="transition-overlay" hidden>
+        <div class="frame panel">Entrando em outra camada…</div>
+      </div>
+
+      <div id="editor-panel" class="editor-panel frame panel" hidden>
+        <div class="editor-hud">
+          <div id="editor-tool-icon" class="editor-tool-icon"></div>
+          <div id="editor-size" class="editor-size"></div>
+        </div>
+        <div id="editor-keys" class="editor-keys"></div>
+      </div>
+      <div id="editor-status" class="editor-toast" role="status"></div>
+
+      <div id="editor-context" class="editor-context" hidden>
+        <div class="context-box frame panel">
+          <h3 id="context-title"></h3>
+          <div id="context-actions" class="context-actions"></div>
+          <div class="context-hint">Clique fora ou Esc para fechar</div>
+        </div>
+      </div>
+
+      <div id="tree-picker" class="tree-picker" hidden></div>
+
+      <div id="editor-radial" class="editor-radial" hidden>
+        <div class="radial-ring">
+          <div class="radial-center"></div>
+        </div>
+        <div class="radial-hint">Clique: colocar · Botão direito num item: editar · Q: menu · S: salvar · F2: sair</div>
+      </div>
+    </div>
+
+    <!-- Loja do mercador -->
+    <div id="shop-overlay" class="shop-overlay" hidden>
+      <div class="shop-panel frame panel">
+        <div class="shop-header">
+          <h2>Mercador das Grutas</h2>
+          <div class="shop-wallet">Pepitas: <strong id="shop-pepitas">0</strong></div>
+          <button id="shop-close" class="shop-close" type="button" aria-label="Fechar">×</button>
+        </div>
+        <p id="shop-error" class="error" role="alert"></p>
+        <div class="shop-columns">
+          <section>
+            <h3>À venda</h3>
+            <ul id="shop-catalog" class="shop-list"></ul>
+          </section>
+          <section>
+            <h3>Seus itens</h3>
+            <ul id="shop-inventory" class="shop-list"></ul>
+          </section>
+        </div>
+        <p class="hint">Esc para fechar</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

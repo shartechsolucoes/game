@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.env
+*.log
+logs/
+.DS_Store
+Thumbs.db
+packages/server/backups/
+.auth-secret
+
+# Configuração local do Claude Code
+.claude/settings.local.json
+
+# Modelos originais do Meshy (5,7 GB): ficam só na máquina local
+assets-src/meshy/**/*.glb
+
+# Acima do limite de 100 MB do GitHub: gerar com scripts/preparar-meshy.mjs
+packages/client/public/assets/meshy/gerados/sempre-verde.glb
+
+# Rascunhos temporários
+scripts/.tmp/
