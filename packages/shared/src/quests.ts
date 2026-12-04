@@ -45,17 +45,6 @@ export const QUESTS: Record<string, QuestDef> = {
     xp: 200,
     objectives: [{ key: 'creatureKills', label: 'Derrotar criaturas', target: 5 }],
   },
-  explorador: {
-    id: 'explorador',
-    title: 'Explorador dos Céus',
-    description: 'Os portais levam a outras terras do arquipélago. Atravesse-os e veja com os próprios olhos.',
-    reward: 300,
-    xp: 250,
-    objectives: [
-      { key: 'visit2', label: 'Chegar às Ilhas Suspensas', target: 1 },
-      { key: 'visit3', label: 'Chegar ao Cânion Carmesim', target: 1 },
-    ],
-  },
   madeireiro: {
     id: 'madeireiro',
     title: 'Mestre Madeireiro',
@@ -89,7 +78,7 @@ export const QUESTS: Record<string, QuestDef> = {
 };
 
 /** As missões vêm em sequência: ao concluir uma, a próxima começa. */
-export const QUEST_ORDER = ['lenhador', 'coletor', 'cacador', 'explorador', 'madeireiro', 'guardiao', 'duelista'];
+export const QUEST_ORDER = ['lenhador', 'coletor', 'cacador', 'madeireiro', 'guardiao', 'duelista'];
 
 /** A primeira missão que todo jogador recebe. */
 export const MAIN_QUEST = QUEST_ORDER[0];

@@ -1,6 +1,7 @@
 // Página temporária: Camada 1 sem entrar no jogo, para conferir o céu e a luz em várias horas (?hora=20). Com ?editado=1
 // carrega as edições salvas (pinceladas, modelos, trilhas) do servidor, sem precisar de login. ?estrada=x0,z0,x1,z1
-// esculpe uma trilha reta como estrada (trailRoad.ts) só nesta página, sem gravar nada.
+// esculpe uma trilha reta como estrada (trailRoad.ts) só nesta página, sem gravar nada. ?pegadas=1 liga as pegadas e
+// as partículas de neve e areia, com um boneco invisível andando em círculo em volta de (x, z).
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
 import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
@@ -13,7 +14,9 @@ import {
   setLayerCustom,
   trailRoadStrokes,
 } from '@ambar/shared';
-import { buildLevel1 } from './game/Level1.ts';
+import { buildLevel1, drawnFloorAt } from './game/Level1.ts';
+import { BiomeParticles } from './game/BiomeParticles.ts';
+import { Footprints } from './game/Footprints.ts';
 import { createEditedProps } from './game/Props.ts';
 import { refreshTrails } from './game/Trails.ts';
 import { serverUrl } from './net/Network.ts';
@@ -61,5 +64,21 @@ cam.rotation.y = Number(params.get('yaw') ?? 0);
 cam.rotation.x = Number(params.get('pitch') ?? -0.1);
 (window as unknown as { cam: UniversalCamera }).cam = cam;
 (window as unknown as { layout: unknown }).layout = layout;
-engine.runRenderLoop(() => scene.render());
+const prints = params.get('pegadas') === '1' ? new Footprints(scene, layout, drawnFloorAt) : null;
+const particles = prints ? new BiomeParticles(scene) : null;
+const walker = {};
+let walkAngle = 0;
+engine.runRenderLoop(() => {
+  const dt = Math.min(engine.getDeltaTime() / 1000, 0.1);
+  if (prints) {
+    walkAngle += (dt * 1.6) / 4; // 1,6 m/s num círculo de 4 m
+    const wx = x + Math.sin(walkAngle) * 4;
+    const wz = z + Math.cos(walkAngle) * 4;
+    const g = groundHeight(layout, wx, wz);
+    prints.track(walker, wx, drawnFloorAt(wx, wz, g) ?? g, wz);
+    prints.update(dt);
+  }
+  particles?.update(dt, cam.position.x, cam.position.y - 1.6, cam.position.z);
+  scene.render();
+});
 window.addEventListener('resize', () => engine.resize());

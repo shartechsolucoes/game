@@ -16,7 +16,7 @@ import {
   springCaves,
   SPRING_RADIUS,
   LAYER1_CEILING,
-  layerCeiling,
+  LAYER_CEILING,
   TUNNEL_LENGTH,
   solidSpans,
   walkFloor,
@@ -29,8 +29,6 @@ import {
   layer1Water,
   layer1ReliefSig,
   LAYER1_WATER_DEFER_MS,
-  flattenLakes,
-  applyPaintHeights,
   applySculpt,
   layer1Base,
   pointSolid,
@@ -40,7 +38,6 @@ import {
   TRAIL_ROAD_SLOPE,
   trailRoadProfile,
   trailRoadStrokes,
-  LAYER2_TERRAIN,
   PICKUPS,
   PICKUP_KINDS,
   PICKUP_SIZE_KINDS,
@@ -80,7 +77,6 @@ import {
   natureSink,
   natureVariant,
 } from './NatureModels.ts';
-import { rebuildLevel2Terrain } from './Level2.ts';
 import { rebuildLevel1Terrain } from './Level1.ts';
 import { addPieceInstance, addTunnelModule } from './Pieces.ts';
 import { addPillarInstance } from './Pillar.ts';
@@ -184,7 +180,7 @@ const PIECE_TOOLS: Partial<Record<EditorTool, { kind: string; label: string }>> 
   pieceSlab: { kind: 'slab', label: 'Piso' },
   pieceStairs: { kind: 'stairs', label: 'Escada' },
   pieceWall: { kind: 'wall', label: 'Muro' },
-  pieceBridge: { kind: 'bridge', label: 'Ponte de madeira' },
+  pieceBridge: { kind: 'bridge', label: 'Ponte de madeira (peça)' },
   // Kit de casa: a ferramenta tem o mesmo nome do tipo da peça.
   ...Object.fromEntries(HOUSE_PIECES.map((k) => [k, { kind: k, label: HOUSE_PIECE_LABELS[k] }])),
 };
@@ -242,6 +238,8 @@ interface PlacedItem {
   yaw?: number;
   /** Ajuste de altura do terreno (m, negativo = depressão); o raio do pincel fica em `radius`. */
   delta?: number;
+  /** Caixa da ponte de madeira (pincelada `box`): meio comprimento (m). */
+  length?: number;
   /** Tipo do coletável (chave do item entregue no inventário); no portal, a camada de destino ("1", "2" ou "3"). */
   kind?: string;
   /** Obra de pedra (ponte ou escada) de que a pincelada faz parte: o clique direito remove a obra inteira. */
@@ -386,6 +384,7 @@ export class Editor {
         height: d.height,
         yaw: d.yaw,
         delta: d.delta,
+        length: d.length,
         group: d.group,
       });
     for (const p of level.pieces ?? []) {
@@ -785,7 +784,7 @@ export class Editor {
     const k = this.size;
     if (tool === 'rock') return { radius: 1 * k, height: 1.2 * k, yaw: this.currentYaw(), kind: this.rockKind };
     // Coluna: só engrossa; a altura continua indo até o teto.
-    if (tool === 'pillar') return { radius: 1.4 * k, height: layerCeiling(this.layerId) };
+    if (tool === 'pillar') return { radius: 1.4 * k, height: LAYER_CEILING };
     if (tool === 'raise' || tool === 'lower')
       return { radius: TERRAIN_BRUSH_RADIUS * k, delta: tool === 'raise' ? TERRAIN_STEP : -TERRAIN_STEP };
     if (SCULPT_TOOLS[tool])
@@ -992,7 +991,7 @@ export class Editor {
       // Depois de colocado, quem desenha é refreshCeilingLights; a prévia é o ponto no teto e a marca no chão.
       if (ghost) {
         const bulb = createBulbMesh(this.scene, 'editor-light-ghost');
-        bulb.position.y = layerCeiling(this.layerId) - 1;
+        bulb.position.y = LAYER_CEILING - 1;
         bulb.scaling.setAll(extra.scale ?? 1);
         bulb.parent = root;
         const disc = MeshBuilder.CreateDisc('editor-brush', { radius: 1.5, tessellation: 32 }, this.scene);
@@ -1221,7 +1220,6 @@ export class Editor {
       this.terrainDirty = false;
       this.lastRebuild = performance.now();
       if (this.layerId === 1) rebuildLevel1Terrain(this.scene, this.level);
-      else rebuildLevel2Terrain(this.scene, this.level);
       // A remontagem prende a página; o soltar do botão só chega depois dela. Sem isto, o tempo preso contava como
       // botão segurado e um clique virava duas pinceladas (a segunda mais funda, no buraco recém-aberto).
       this.lastDigAt = performance.now();
@@ -1234,7 +1232,7 @@ export class Editor {
     this.feetZ = feet.z;
     const { x: eyeX, y: eyeY, z: eyeZ } = eye;
     // A luz do teto também aceita a mira para cima: marca o ponto do teto para onde se está olhando.
-    const ceiling = layerCeiling(this.layerId);
+    const ceiling = LAYER_CEILING;
     const aimsUp = this.tool === 'light' && dir.y > 0.05;
     const reliefAim = !!this.level.heightmap || !!this.level.pieces?.length; // com relevo dá para mirar reto ou para cima
     if (dir.y >= -0.05 && !aimsUp && !reliefAim) {
@@ -1511,6 +1509,10 @@ export class Editor {
       );
       return;
     }
+    if (this.tool === 'portal' && this.portalTarget === this.layerId) {
+      this.onStatus('Ainda não há outra camada para ligar: o portal volta quando a camada subterrânea existir.');
+      return;
+    }
     if (this.tool === 'bridge' || this.tool === 'stoneStairs') {
       if (this.layerId !== 1) {
         this.onStatus('Ponte e escada de pedra só estão disponíveis na Camada 1.');
@@ -1720,6 +1722,8 @@ export class Editor {
                 ...(i.height !== undefined ? { height: i.height } : {}),
                 ...(i.yaw !== undefined ? { yaw: i.yaw } : {}),
                 ...(i.delta !== undefined ? { delta: i.delta } : {}),
+                ...(i.length !== undefined ? { length: i.length } : {}),
+                ...(i.group ? { group: i.group } : {}),
               }
             : { x: i.x, z: i.z, y: i.y },
         );
@@ -1767,30 +1771,6 @@ export class Editor {
           hm.sea = next.sea;
         } else Object.assign(hm, next);
       }
-      this.terrainDirty = true;
-    } else if (hm?.surface) {
-      // Mapa com vazio: a pintura muda quais células existem; a malha é refeita no próximo quadro livre.
-      this.level.surfacePaint = this.items
-        .filter((i) => PAINT_TOOLS[i.tool])
-        .map((i) => ({ x: i.x, z: i.z, radius: i.radius ?? 3, kind: i.kind ?? PAINT_TOOLS[i.tool]!.kind, y: i.y }));
-      hm.surface = applySurfacePaint(LAYER2_TERRAIN, this.level.surfacePaint);
-      this.level.sculpt = this.items
-        .filter((i) => SCULPT_TOOLS[i.tool])
-        .map((i) => ({ x: i.x, z: i.z, radius: i.radius ?? 2, kind: i.kind ?? 'smooth', y: i.y }));
-      Object.assign(
-        hm,
-        flattenLakes(
-          { ...LAYER2_TERRAIN, surface: hm.surface },
-          applySculpt(
-            { ...LAYER2_TERRAIN, surface: hm.surface },
-            applyPaintHeights(LAYER2_TERRAIN, this.level.surfacePaint),
-            this.level.terrain,
-            this.level.sculpt,
-          ),
-          this.level.terrain,
-        ),
-      );
-      this.level.tunnels = of('tunnel').map((i) => ({ x: i.x, z: i.z, y: i.y ?? 0, yaw: i.yaw ?? 0 }));
       this.terrainDirty = true;
     } else {
       refreshReliefGround(this.scene, this.level);
@@ -2026,8 +2006,9 @@ export class Editor {
 
   /** Manda uma operação (colocar/remover) ao servidor, que a aplica sobre o que já está salvo. */
   private send(op: 'add' | 'remove', tool: EditorTool, item: Partial<PlacedItem>, batch?: Partial<PlacedItem>[]) {
-    const pick = ({ x, z, radius, height, scale, y, yaw, delta, kind, group }: Partial<PlacedItem>) => ({
+    const pick = ({ x, z, radius, height, scale, y, yaw, delta, length, kind, group }: Partial<PlacedItem>) => ({
       group,
+      length,
       x,
       z,
       radius,
@@ -2364,7 +2345,7 @@ export class Editor {
       return;
     }
     const { kind, plan } = taken;
-    const group = `${kind === 'bridge' ? 'ponte' : 'escada'}-${Date.now().toString(36)}`;
+    const group = `${plan.prefix ?? (kind === 'bridge' ? 'ponte' : 'escada')}-${Date.now().toString(36)}`;
     const step: PlacedItem[] = [];
     for (const d of plan.dug) {
       const mesh = new TransformNode('dig-marker', this.scene);
@@ -2378,9 +2359,15 @@ export class Editor {
     this.undoNewStep = true;
     this.syncLevel();
     this.send('add', 'dig', step[0], step);
-    this.onStatus(
-      `${kind === 'bridge' ? 'Ponte' : 'Escada'} de pedra gravada (${step.length} pinceladas). Ctrl+Z desfaz; clique direito nela remove.`,
-    );
+    const name =
+      kind === 'stairs'
+        ? 'Escada de pedra gravada'
+        : plan.prefix === 'ponte-corda'
+          ? 'Ponte suspensa gravada'
+          : plan.prefix === 'ponte-madeira'
+            ? 'Ponte de madeira gravada'
+            : 'Ponte de pedra gravada';
+    this.onStatus(`${name} (${step.length} pinceladas). Ctrl+Z desfaz; clique direito nela remove.`);
   }
 
   /** Tudo é salvo na hora (cada colocação/remoção); "S" só lembra disso. */
@@ -2406,7 +2393,7 @@ function toolLabel(tool: EditorTool): string {
     case 'trail':
       return 'Trilha';
     case 'bridge':
-      return 'Ponte de pedra';
+      return 'Ponte';
     case 'stoneStairs':
       return 'Escada de pedra';
     case 'island':

@@ -23,15 +23,17 @@ import { createLowPolyTrees } from './Trees.ts';
 import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
 import { createTunnelModules } from './Pieces.ts';
+import { updateStoneBridges } from './StoneBridge.ts';
 import {
   caveOffset,
-  LAYER2_CEILING,
+  LAYER_CEILING,
   buildLayer1,
   createRng,
   blockSolid,
   digFloor,
   walkFloor,
   editShapes,
+  isBridgeGroup,
   editField,
   editSpans,
   levelFills,
@@ -305,7 +307,11 @@ let streamAt: { x: number; z: number } | undefined;
  */
 function createVoxelTerrain(scene: Scene, layout: LevelLayout): void {
   voxelLayout = layout;
-  voxelShapes = editShapes(layout);
+  // O corpo das pontes de pedra é desenhado como modelo (StoneBridge.ts); os pisos (Aplainar) continuam nos voxels,
+  // porque nas pontas eles cortam e enchem o chão de verdade. As pontes de madeira (caixas) são só o modelo.
+  voxelShapes = editShapes({
+    dug: layout.dug?.filter((d) => d.kind !== 'box' && !(isBridgeGroup(d.group) && d.kind === 'add')),
+  });
   if (!voxelObserved.has(scene)) {
     voxelObserved.add(scene);
     scene.onBeforeRenderObservable.add(() => {
@@ -747,6 +753,8 @@ export function rebuildLevel1Terrain(scene: Scene, layout: LevelLayout): void {
   // Cada pedaço de voxels só é refeito quando mudam as pinceladas que o tocam ou o chão debaixo dele.
   createVoxelTerrain(scene, layout);
   mark('voxels');
+  updateStoneBridges(scene, layout);
+  mark('pontes');
   rebuildTunnels(scene, layout);
   mark('túneis');
   // Lagos e rios pintados no editor (mesma lâmina da Camada 2); só refaz quando a água ou o relevo mudam.
@@ -793,7 +801,8 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
   if (!hm) return;
   const { cols, rows, cell, minX, minZ, data } = hm;
   const base = hm.baseData;
-  const shapes = editShapes(layout);
+  // Tábuas das pontes de madeira não são relevo: a malha de longe não sobe até o piso delas.
+  const shapes = editShapes(layout).filter((s) => !s.box);
   const ni = Math.floor((cols - 1) / FAR_STEP);
   const nj = Math.floor((rows - 1) / FAR_STEP);
   for (let tj = 0; tj * FAR_TILE < nj; tj++) {
@@ -884,7 +893,8 @@ function farHeight(layout: LevelLayout, touch: EditShape[], x: number, z: number
     return spans.length ? spans[spans.length - 1].hi : g;
   };
   let h = Infinity;
-  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) h = Math.min(h, top(x + a * FAR_ERODE, z + b * FAR_ERODE));
+  for (let a = -1; a <= 1; a++)
+    for (let b = -1; b <= 1; b++) h = Math.min(h, top(x + a * FAR_ERODE, z + b * FAR_ERODE));
   return h;
 }
 
@@ -958,7 +968,7 @@ export function buildLevel1(scene: Scene): LevelLayout {
   if (import.meta.env.DEV)
     (window as unknown as { __rebuildL1?: () => void }).__rebuildL1 = () => rebuildLevel1Terrain(scene, layout);
 
-  createEditedProps(scene, layout, () => LAYER2_CEILING);
+  createEditedProps(scene, layout, () => LAYER_CEILING);
 
   // Árvores colocadas no editor (modelo leve; o tronco tem colisão no shared).
   if (layout.trees?.length) void loadTrees(scene, layout, createRng(11));

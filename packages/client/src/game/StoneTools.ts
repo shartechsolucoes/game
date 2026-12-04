@@ -160,7 +160,7 @@ export class StoneTools {
   /** Muda as opções (painel) e refaz a prévia. */
   setOptions(patch: Partial<BridgeOptions & StairsOptions>) {
     if (this.kind === 'bridge')
-      this.bridge = clampBridge({ ...this.bridge, ...pick(patch, ['halfWidth', 'hump', 'pillars', 'parapet']) });
+      this.bridge = clampBridge({ ...this.bridge, ...pick(patch, ['material', 'halfWidth', 'hump', 'pillars', 'parapet']) });
     else this.stairs = clampStairs({ ...this.stairs, ...pick(patch, ['halfWidth', 'rise', 'borders']) });
     if (this.plan || (this.kind === 'bridge' && this.b)) this.rebuild();
     else this.emit();

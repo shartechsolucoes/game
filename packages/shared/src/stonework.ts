@@ -20,15 +20,22 @@ export const STONE_HALF_WIDTH_MAX = 3;
 /** Vão máximo (m) da ponte e comprimento máximo (m) da escada: o lote do servidor aceita até 2000 pinceladas. */
 export const BRIDGE_MAX_SPAN = 120;
 export const STAIRS_MAX_LENGTH = 120;
+/** Vão mínimo (m) para a ponte ganhar pilares (ficam a um terço e dois terços do vão, pelo menos 5 m um do outro). */
+export const PILLAR_MIN_SPAN = 15;
+
+/** Material da ponte: pedra em arco, madeira sobre cavaletes ou suspensa por cordas. */
+export type BridgeMaterial = 'stone' | 'wood' | 'rope';
+export const BRIDGE_MATERIALS: readonly BridgeMaterial[] = ['stone', 'wood', 'rope'];
 
 export interface BridgeOptions {
+  material: BridgeMaterial;
   /** Meia largura do tabuleiro (m). */
   halfWidth: number;
-  /** Quanto o meio do arco sobe acima da reta entre as pontas (m). */
+  /** Quanto o meio do arco sobe acima da reta entre as pontas (m). Na ponte suspensa o piso cede sozinho. */
   hump: number;
-  /** Dois pilares até o fundo, a um terço e a dois terços do vão. */
+  /** Pedra: dois pilares até o fundo, a um terço e a dois terços do vão. Madeira: pernas até o chão. */
   pillars: boolean;
-  /** Mureta de pedra nas duas beiras (mais alta que um degrau: segura o jogador). */
+  /** Mureta de pedra (madeira: postes e corda) nas duas beiras; segura o jogador. A suspensa sempre tem cordas. */
   parapet: boolean;
 }
 
@@ -41,7 +48,15 @@ export interface StairsOptions {
   borders: boolean;
 }
 
-export const DEFAULT_BRIDGE: BridgeOptions = { halfWidth: 1.7, hump: 2, pillars: true, parapet: true };
+export const DEFAULT_BRIDGE: BridgeOptions = {
+  material: 'stone',
+  halfWidth: 1.7,
+  hump: 2,
+  pillars: true,
+  parapet: true,
+};
+/** Maior altura do arco da ponte de madeira (m): o piso é uma rampa lisa, não degraus. */
+export const WOOD_HUMP_MAX = 3;
 export const DEFAULT_STAIRS: StairsOptions = { halfWidth: 1.3, rise: STONE_RISE, borders: true };
 
 export interface StonePlan {
@@ -55,6 +70,8 @@ export interface StonePlan {
   dirs: { x: number; z: number }[];
   /** Resumo para a mensagem do editor. */
   info: string;
+  /** Começo do `group` das pinceladas (o editor acrescenta a hora): `ponte`, `ponte-madeira`, `ponte-corda`, `escada`. */
+  prefix?: string;
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -68,9 +85,11 @@ export function stoneTopAt(level: LevelLayout, x: number, z: number): number {
 
 /** Opções fora da faixa voltam para dentro dela. */
 export function clampBridge(o: Partial<BridgeOptions>): BridgeOptions {
+  const material = BRIDGE_MATERIALS.includes(o.material as BridgeMaterial) ? o.material! : DEFAULT_BRIDGE.material;
   return {
+    material,
     halfWidth: clampNum(o.halfWidth ?? DEFAULT_BRIDGE.halfWidth, STONE_HALF_WIDTH_MIN, STONE_HALF_WIDTH_MAX),
-    hump: clampNum(o.hump ?? DEFAULT_BRIDGE.hump, 0, 8),
+    hump: clampNum(o.hump ?? DEFAULT_BRIDGE.hump, 0, material === 'stone' ? 8 : WOOD_HUMP_MAX),
     pillars: o.pillars ?? DEFAULT_BRIDGE.pillars,
     parapet: o.parapet ?? DEFAULT_BRIDGE.parapet,
   };
@@ -97,6 +116,7 @@ export function planStoneBridge(
   options: Partial<BridgeOptions> = {},
 ): StonePlan | null {
   const o = clampBridge(options);
+  if (o.material !== 'stone') return planWoodBridge(level, a, b, o);
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   if (!(len >= 2) || len > BRIDGE_MAX_SPAN) return null;
   const R = o.halfWidth;
@@ -125,7 +145,8 @@ export function planStoneBridge(
     add(p.x, p.z, p.lv - 0.3 * R - 0.1, R);
     add(p.x, p.z, p.lv - depth, R * 0.9);
   }
-  if (o.pillars && n >= 6) {
+  // Pilares só em vão longo: numa ponte curta os dois ficam colados e viram um muro até o fundo.
+  if (o.pillars && len >= PILLAR_MIN_SPAN) {
     for (const t of [1 / 3, 2 / 3]) {
       const p = pts[Math.round(t * n)];
       const floor = groundHeight(level, p.x, p.z);
@@ -156,7 +177,296 @@ export function planStoneBridge(
     info:
       `ponte de ${len.toFixed(1)} m, ${dug.length} pinceladas, piso mais alto ` +
       `${(Math.max(...levels) - Math.min(hA, hB)).toFixed(1)} m acima da ponta mais baixa`,
+    prefix: 'ponte',
   };
+}
+
+// Ponte de madeira e ponte suspensa: o piso é uma fileira de caixas finas (pincelada `box`, tábuas com topo inclinado)
+// ao longo do vão, então se anda numa rampa lisa e não há rocha embaixo do piso. Guarda-corpo, cordas e pernas também
+// são caixas. O modelo (client/src/game/WoodBridge.ts) é montado a partir delas.
+
+/** Comprimento (m) de cada caixa do piso. */
+const WOOD_SAMPLE = 0.5;
+/** Espessura (m) do piso para a física: pelo menos SLIVER_THICKNESS (terrain.ts), senão a laje vira "lasca". */
+export const WOOD_DECK_THICK = 0.55;
+/** Quanto (m) o piso entra na terra além de cada ponta. */
+export const WOOD_DECK_OVERLAP = 0.4;
+/** Topo da parede invisível das beiras acima do piso (m): acima de MANTLE_MAX_HEIGHT, para não se subir nela. */
+export const WOOD_RAIL_TOP = 1.5;
+/** Largura (m) da parede das beiras e quanto dela fica para dentro do piso: a física para o centro do corpo na face
+ * de dentro, então ela fica a ~PLAYER_RADIUS da corda e o corpo não a atravessa. */
+const WOOD_RAIL_T = 0.4;
+const WOOD_RAIL_IN = 0.3;
+/** Comprimento (m) de cada trecho da parede das beiras. */
+const WOOD_RAIL_SEG = 2;
+/** Distância (m) entre as pernas da ponte de madeira. */
+export const WOOD_LEG_SPACING = 2.5;
+/** Meia seção (m) das pernas. */
+export const WOOD_LEG_HALF = 0.13;
+/** As pernas ficam logo para dentro da beira do piso. */
+export const WOOD_LEG_INSET = 0.15;
+/** Quanto (m) o piso da ponte suspensa cede no meio, por metro de vão (até WOOD_SAG_MAX). */
+const WOOD_SAG_PER_M = 0.05;
+const WOOD_SAG_MAX = 3;
+/** Os pórticos da ponte suspensa ficam fora das pontas do piso; a parede das beiras vai até eles. */
+export const ROPE_GATE_OUT = 0.45;
+
+/** Altura do piso de madeira em t (0 a 1) de A para B. */
+function woodProfile(o: BridgeOptions, len: number, hA: number, hB: number): (t: number) => number {
+  const bend = o.material === 'rope' ? -Math.min(WOOD_SAG_MAX, len * WOOD_SAG_PER_M) : o.hump;
+  return (t) => hA + (hB - hA) * t + bend * Math.sin(Math.PI * t);
+}
+
+/**
+ * Pinceladas da ponte de madeira ou suspensa entre A (altura hA) e B (hB). `floorAt` dá o chão (ou o fundo da água)
+ * debaixo de cada perna. Função pura: a página de teste do modelo usa sem mapa.
+ */
+export function woodBridgeDug(
+  a: { x: number; z: number },
+  b: { x: number; z: number },
+  hA: number,
+  hB: number,
+  options: Partial<BridgeOptions>,
+  floorAt: (x: number, z: number) => number,
+  /** Altura mínima do piso (a água: a suspensa cede, mas não afunda). */
+  minY = -Infinity,
+): { dug: DugEdit[]; pts: { x: number; z: number; lv: number }[]; ux: number; uz: number; len: number } {
+  const o = clampBridge(options);
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  const ux = (b.x - a.x) / len;
+  const uz = (b.z - a.z) / len;
+  const R = o.halfWidth;
+  const yaw = Math.round(Math.atan2(ux, uz) * 1000) / 1000;
+  const curve = woodProfile(o, len, hA, hB);
+  // O piso nunca entra no chão (perto das pontas o barranco pode descer mais devagar que a ponte) nem na água.
+  const y = (t: number) => {
+    const x = a.x + (b.x - a.x) * t;
+    const z = a.z + (b.z - a.z) * t;
+    return Math.max(curve(t), minY, floorAt(x, z) + 0.03);
+  };
+  const n = Math.max(2, Math.ceil(len / WOOD_SAMPLE));
+  const pts = Array.from({ length: n + 1 }, (_, i) => ({
+    x: a.x + (ux * i * len) / n,
+    z: a.z + (uz * i * len) / n,
+    lv: r2(y(i / n)),
+  }));
+  const at = (u: number) => ({ x: a.x + ux * u, z: a.z + uz * u });
+  const dug: DugEdit[] = [];
+  /** Caixa de u0 a u1 ao longo da ponte, deslocada `side` m de lado, com o topo indo de y0 a y1. */
+  const box = (u0: number, u1: number, side: number, hw: number, y0: number, y1: number, thick: number) => {
+    const c = at((u0 + u1) / 2);
+    dug.push({
+      x: r2(c.x - uz * side),
+      z: r2(c.z + ux * side),
+      y: Math.round(((y0 + y1) / 2) * 1000) / 1000,
+      radius: r2(hw),
+      length: Math.round(((u1 - u0) / 2) * 1000) / 1000,
+      height: r2(thick),
+      yaw,
+      delta: Math.round(((y1 - y0) / (u1 - u0)) * 10000) / 10000,
+      kind: 'box',
+    });
+  };
+  // Piso: uma caixa entre cada par de amostras; a primeira e a última entram um pouco na terra.
+  for (let i = 0; i < n; i++) {
+    const u0 = (i * len) / n;
+    const u1 = ((i + 1) * len) / n;
+    const y0 = y(i / n);
+    const y1 = y((i + 1) / n);
+    const k = (y1 - y0) / (u1 - u0);
+    const e0 = i === 0 ? WOOD_DECK_OVERLAP : 0;
+    const e1 = i === n - 1 ? WOOD_DECK_OVERLAP : 0;
+    box(u0 - e0, u1 + e1, 0, R, y0 - k * e0, y1 + k * e1, WOOD_DECK_THICK);
+  }
+  // Pernas (madeira): pares a cada WOOD_LEG_SPACING, só onde o chão está bem abaixo do piso.
+  if (o.material === 'wood' && o.pillars) {
+    const m = Math.max(1, Math.round(len / WOOD_LEG_SPACING));
+    for (let k = 1; k < m; k++) {
+      const u = (k * len) / m;
+      const top = y(u / len) - WOOD_DECK_THICK;
+      for (const side of [-1, 1]) {
+        const off = side * (R - WOOD_LEG_INSET);
+        const c = at(u);
+        const bottom = floorAt(c.x - uz * off, c.z + ux * off) - 0.3;
+        if (top - bottom < 1) continue;
+        box(u - WOOD_LEG_HALF, u + WOOD_LEG_HALF, off, WOOD_LEG_HALF, top, top, Math.min(60, top - bottom));
+      }
+    }
+  }
+  // Beiras: parede invisível na beira do piso, do fundo do piso até WOOD_RAIL_TOP acima dele (na suspensa, até os
+  // pórticos).
+  if (o.material === 'rope' || o.parapet) {
+    const out = o.material === 'rope' ? ROPE_GATE_OUT : 0;
+    const from = -out;
+    const to = len + out;
+    const m = Math.max(1, Math.round((to - from) / WOOD_RAIL_SEG));
+    const yAt = (u: number) => y(Math.min(1, Math.max(0, u / len)));
+    for (let k = 0; k < m; k++) {
+      const u0 = from + ((to - from) * k) / m;
+      const u1 = from + ((to - from) * (k + 1)) / m;
+      // Topo na corda entre as pontas do trecho; a parte de baixo desce o bastante para cobrir a curva do piso.
+      let dip = 0;
+      for (let q = 0; q <= 8; q++) {
+        const u = u0 + ((u1 - u0) * q) / 8;
+        dip = Math.max(dip, yAt(u0) + ((yAt(u1) - yAt(u0)) * q) / 8 - yAt(u), yAt(u) - yAt(u0) - ((yAt(u1) - yAt(u0)) * q) / 8);
+      }
+      for (const side of [-1, 1])
+        box(
+          u0,
+          u1,
+          side * (R - WOOD_RAIL_IN + WOOD_RAIL_T / 2),
+          WOOD_RAIL_T / 2,
+          yAt(u0) + WOOD_RAIL_TOP,
+          yAt(u1) + WOOD_RAIL_TOP,
+          WOOD_RAIL_TOP + WOOD_DECK_THICK + dip,
+        );
+    }
+  }
+  return { dug, pts, ux, uz, len };
+}
+
+function planWoodBridge(
+  level: LevelLayout,
+  a: { x: number; z: number },
+  b: { x: number; z: number },
+  o: BridgeOptions,
+): StonePlan | null {
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  if (!(len >= 2) || len > BRIDGE_MAX_SPAN) return null;
+  const sea = level.seaLevel ?? -Infinity;
+  const hA = Math.max(sea + 0.2, stoneTopAt(level, a.x, a.z));
+  const hB = Math.max(sea + 0.2, stoneTopAt(level, b.x, b.z));
+  const { dug, pts, ux, uz } = woodBridgeDug(a, b, hA, hB, o, (x, z) => stoneTopAt(level, x, z), sea + 0.3);
+  const levels = pts.map((p) => p.lv);
+  const name = o.material === 'rope' ? 'ponte suspensa' : 'ponte de madeira';
+  return {
+    dug,
+    walk: pts.map((p) => ({ x: p.x, z: p.z })),
+    levels,
+    dirs: pts.map(() => ({ x: ux, z: uz })),
+    info:
+      `${name} de ${len.toFixed(1)} m, ${dug.length} pinceladas, ` +
+      `${(Math.max(...levels) - Math.min(...levels)).toFixed(1)} m entre o ponto mais baixo e o mais alto do piso`,
+    prefix: o.material === 'rope' ? 'ponte-corda' : 'ponte-madeira',
+  };
+}
+
+/** Ponte de pedra lida de volta das pinceladas gravadas (para o cliente desenhar o modelo no lugar dos voxels). */
+export interface BridgeShape {
+  group: string;
+  material: BridgeMaterial;
+  /**
+   * Pontos do piso de uma ponta à outra, em ordem, com a altura do degrau. Madeira: o centro de cada caixa do piso, com
+   * o topo (`lv`), a inclinação (`k`) e o meio comprimento (`hl`).
+   */
+  pts: { x: number; z: number; lv: number; k?: number; hl?: number }[];
+  /** Meia largura do tabuleiro (m). */
+  halfWidth: number;
+  /** Direção (unitária) de A para B. */
+  ux: number;
+  uz: number;
+  parapet: boolean;
+  /** Pilares: índice do ponto do piso e altura da base (m). */
+  pillars: { at: number; bottom: number; radius: number }[];
+  /** Madeira: pernas (distância ao longo da ponte a partir de pts[0], lado em m e altura da base). */
+  legs?: { u: number; side: number; bottom: number }[];
+}
+
+/** Material da ponte pelo nome do grupo. */
+export function bridgeMaterialOf(group: string): BridgeMaterial {
+  return group.startsWith('ponte-corda-') ? 'rope' : group.startsWith('ponte-madeira-') ? 'wood' : 'stone';
+}
+
+/** Ponte de madeira ou suspensa remontada das caixas gravadas (ver woodBridgeDug). */
+function woodFromDug(group: string, list: DugEdit[]): BridgeShape | null {
+  const boxes = list.filter((d) => d.kind === 'box' && d.radius);
+  const deck = boxes.filter((d) => d.radius! >= 0.5 && (d.height ?? 0) <= WOOD_DECK_THICK + 0.01);
+  if (deck.length < 2) return null;
+  // As caixas apontam de A para B (yaw) e a primeira gravada é a da ponta A.
+  const yaw = deck[0].yaw ?? 0;
+  const ux = Math.sin(yaw);
+  const uz = Math.cos(yaw);
+  const proj = (d: { x: number; z: number }) => d.x * ux + d.z * uz;
+  const pts = [...deck]
+    .sort((p, q) => proj(p) - proj(q))
+    .map((d) => ({ x: d.x, z: d.z, lv: d.y ?? 0, k: d.delta ?? 0, hl: d.length ?? WOOD_SAMPLE / 2 }));
+  const R = deck[0].radius!;
+  const p0 = pts[0];
+  const legs: { u: number; side: number; bottom: number }[] = [];
+  let parapet = false;
+  for (const d of boxes) {
+    if (deck.includes(d)) continue;
+    const du = (d.x - p0.x) * ux + (d.z - p0.z) * uz;
+    const dv = -(d.x - p0.x) * uz + (d.z - p0.z) * ux;
+    if (d.radius! < WOOD_LEG_HALF + 0.01 && (d.length ?? 0) < WOOD_LEG_HALF + 0.01)
+      legs.push({ u: du, side: dv, bottom: (d.y ?? 0) - (d.height ?? 0) });
+    else parapet = true;
+  }
+  return { group, material: bridgeMaterialOf(group), pts, halfWidth: R, ux, uz, parapet, pillars: [], legs };
+}
+
+/** Grupo de pinceladas de ponte (`ponte-…`). */
+export const isBridgeGroup = (group: string | undefined) => !!group && group.startsWith('ponte-');
+
+/**
+ * Remonta as pontes a partir de `dug`: os pisos são as pinceladas `level` da obra, a mureta são os blocos de raio
+ * 0,6 e os pilares, as bolas grandes bem abaixo do piso (ver planStoneBridge).
+ */
+export function bridgesFromDug(dug: DugEdit[] | undefined): BridgeShape[] {
+  const groups = new Map<string, DugEdit[]>();
+  for (const d of dug ?? []) {
+    if (!isBridgeGroup(d.group)) continue;
+    let g = groups.get(d.group!);
+    if (!g) groups.set(d.group!, (g = []));
+    g.push(d);
+  }
+  const out: BridgeShape[] = [];
+  for (const [group, list] of groups) {
+    if (bridgeMaterialOf(group) !== 'stone') {
+      const w = woodFromDug(group, list);
+      if (w) out.push(w);
+      continue;
+    }
+    const treads = list.filter((d) => d.kind === 'level' && d.radius);
+    if (treads.length < 2) continue;
+    // Direção: entre os dois pisos mais distantes.
+    let best = 0;
+    let a = treads[0];
+    let b = treads[1];
+    for (const p of treads)
+      for (const q of treads) {
+        const dd = (p.x - q.x) ** 2 + (p.z - q.z) ** 2;
+        if (dd > best) [best, a, b] = [dd, p, q];
+      }
+    const len = Math.sqrt(best) || 1;
+    let ux = (b.x - a.x) / len;
+    let uz = (b.z - a.z) / len;
+    // A ponta A é a primeira gravada (mesma ordem do plano), para o desenho não depender do sorteio acima.
+    const first = list.find((d) => d.kind === 'level');
+    if (first && (first.x - a.x) * ux + (first.z - a.z) * uz > len / 2) [ux, uz] = [-ux, -uz];
+    const proj = (d: DugEdit) => d.x * ux + d.z * uz;
+    const pts = [...treads].sort((p, q) => proj(p) - proj(q)).map((d) => ({ x: d.x, z: d.z, lv: d.y ?? 0 }));
+    const R = treads[0].radius!;
+    const depth = 1.3 * R;
+    const parapet = list.some((d) => d.kind === 'add' && d.radius === 0.6);
+    // Pilares: bolas grandes abaixo do corpo do arco, juntadas pelo ponto do piso mais perto.
+    const pil = new Map<number, { at: number; bottom: number; radius: number }>();
+    for (const d of list) {
+      if (d.kind !== 'add' || !d.radius || d.radius < 1.4) continue;
+      let at = 0;
+      let dist = Infinity;
+      pts.forEach((p, i) => {
+        const e = Math.hypot(p.x - d.x, p.z - d.z);
+        if (e < dist) [dist, at] = [e, i];
+      });
+      if (dist > 0.3 || (d.y ?? 0) > pts[at].lv - depth - 0.5) continue;
+      const bottom = (d.y ?? 0) - d.radius;
+      const cur = pil.get(at);
+      if (!cur || bottom < cur.bottom) pil.set(at, { at, bottom, radius: d.radius });
+    }
+    out.push({ group, material: 'stone', pts, halfWidth: R, ux, uz, parapet, pillars: [...pil.values()] });
+  }
+  return out;
 }
 
 /** Altura (m) do topo da mureta acima do piso: mais que STEP_HEIGHT, para não se passar por cima andando. */
@@ -279,6 +589,7 @@ export function planStoneStairs(
     walk: pts.map((p) => ({ x: p.x, z: p.z })),
     levels,
     dirs: pts.map((p) => ({ x: p.dx, z: p.dz })),
+    prefix: 'escada',
     info: `escada de ${pts[pts.length - 1].s.toFixed(1)} m, ${Math.round(climb / rise)} degraus de ${rise.toFixed(2)} m (sobe ${climb.toFixed(1)} m), ${dug.length} pinceladas`,
   };
 }

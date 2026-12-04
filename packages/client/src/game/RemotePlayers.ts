@@ -24,6 +24,7 @@ interface Remote {
   paintName: (ally: boolean) => void;
   ally: boolean;
   character: Character | null;
+  playerClass: string;
   /** Golpes, habilidades e pulos vistos no estado do servidor. */
   actions: ActionWatcher;
   lastX: number;
@@ -57,6 +58,7 @@ export class RemotePlayers {
           paintName,
           ally: false,
           character: this.attachModel(id, body, p.playerClass),
+          playerClass: p.playerClass,
           actions: new ActionWatcher(),
           lastX: p.x,
           lastZ: p.z,
@@ -95,6 +97,13 @@ export class RemotePlayers {
   /** Posições dos outros jogadores vivos (para a grama se curvar). */
   positions() {
     return [...this.remotes.values()].filter((r) => r.body.isEnabled()).map((r) => r.body.position);
+  }
+
+  /** Os outros jogadores vivos com a classe (o tamanho da pegada depende do modelo). */
+  walkers() {
+    return [...this.remotes.values()]
+      .filter((r) => r.body.isEnabled())
+      .map((r) => ({ pos: r.body.position, playerClass: r.playerClass }));
   }
 
   /** Chamado a cada quadro. */

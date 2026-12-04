@@ -23,6 +23,11 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 /** paint3 do shader: três tons, de 0 a 1. */
+/** Faixas de inclinação, iguais a SLOPE_DEG / SLOPE_BLEND em client/src/game/TerrainMaterial.ts. */
+const SLOPE_DEG = { plano: 30, barranco: 40, cascalho: 52 };
+const SLOPE_BLEND = 2.5;
+const cosDeg = (d: number) => Math.cos((d * Math.PI) / 180);
+const slopeStep = (deg: number, ny: number) => smooth(cosDeg(deg + SLOPE_BLEND), cosDeg(deg - SLOPE_BLEND), ny);
 const paint3 = (a: Rgb, b: Rgb, c: Rgb, t: number): Rgb =>
   t < 0.5 ? mix(a, b, clamp01(t * 2)) : mix(b, c, clamp01(t * 2 - 1));
 
@@ -165,9 +170,10 @@ export function pintarCoresDoJogo(passo = 1): MapaJogo {
 
         const beachEdge = 1.7 + (patchy - 0.5) * 2;
         const nearSeaBase = 1 - smooth(sea + beachEdge - 1, sea + beachEdge, y);
-        const ny = nyRaw + (wob - 0.5) * 0.16;
-        let flatness = smooth(0.78, 0.83, ny);
-        const lip = smooth(0.66, 0.79, ny) * (1 - flatness);
+        const ny = nyRaw + (wob - 0.5) * 0.07;
+        let flatness = slopeStep(SLOPE_DEG.plano, ny);
+        let bank = slopeStep(SLOPE_DEG.barranco, ny);
+        const scree = slopeStep(SLOPE_DEG.cascalho, ny);
         const nearSea = nearSeaBase;
         flatness = Math.max(flatness, nearSea * smooth(0.55, 0.7, nyRaw));
 
@@ -206,11 +212,12 @@ export function pintarCoresDoJogo(passo = 1): MapaJogo {
             [0.98, 0.85, 0.6],
             0.5 + (grit - 0.5) * 0.9 + (macro - 0.5) * 0.8 + (patchy - 0.5) * 0.3,
           );
-          topC = mix(topC, duneC, de);
-          lipC = mix(lipC, mul(duneC, 0.85), de);
-          rockLo = mix(rockLo, [0.4, 0.17, 0.14], de);
-          rockMd = mix(rockMd, mix([0.7, 0.34, 0.2], [0.86, 0.55, 0.33], smooth(-0.3, 0.3, strata)), de);
-          rockHi = mix(rockHi, [0.97, 0.76, 0.5], de);
+          const peakTop = smooth(0.6, 0.72, hollow);
+          topC = mix(topC, duneC, de * (1 - peakTop));
+          lipC = mix(lipC, mul(duneC, 0.85), de * (1 - peakTop));
+          rockLo = mix(rockLo, [0.42, 0.35, 0.29], de);
+          rockMd = mix(rockMd, [0.77, 0.69, 0.57], de);
+          rockHi = mix(rockHi, [0.95, 0.9, 0.78], de);
           flatness = flatness + (Math.max(flatness, smooth(0.6, 0.7, ny)) - flatness) * de;
           mossy *= 1 - de;
         }
@@ -223,38 +230,50 @@ export function pintarCoresDoJogo(passo = 1): MapaJogo {
           );
           topC = mix(topC, ashC, vu);
           lipC = mix(lipC, ashC, vu);
-          rockLo = mix(rockLo, [0.14, 0.08, 0.06], vu);
-          rockMd = mix(rockMd, [0.42, 0.27, 0.19], vu);
-          rockHi = mix(rockHi, [0.72, 0.5, 0.36], vu);
+          rockLo = mix(rockLo, [0.07, 0.065, 0.075], vu);
+          rockMd = mix(rockMd, [0.26, 0.22, 0.22], vu);
+          rockHi = mix(rockHi, [0.56, 0.45, 0.38], vu);
           mossy *= 1 - vu;
         }
         const crag = smooth(30, 85, y + (patchy - 0.5) * 30) * (1 - ne) * (1 - vu) * (1 - de);
         if (crag > 0) {
-          rockLo = mix(rockLo, [0.29, 0.18, 0.18], crag);
-          rockMd = mix(rockMd, [0.6, 0.43, 0.31], crag);
-          rockHi = mix(rockHi, [0.95, 0.78, 0.56], crag);
-          flatness = Math.min(flatness, 1 - 0.85 * crag);
+          rockLo = mix(rockLo, [0.36, 0.33, 0.3], crag);
+          rockMd = mix(rockMd, [0.7, 0.66, 0.58], crag);
+          rockHi = mix(rockHi, [0.92, 0.89, 0.8], crag);
+          const bare = 1 - 0.85 * crag * (1 - smooth(0.86, 0.93, ny));
+          flatness = Math.min(flatness, bare);
+          bank = Math.min(bank, bare);
           mossy *= 1 - crag;
         }
         const ice = Math.max(ne, smooth(178, 198, y) * (1 - vu));
+        let snowC: Rgb = [0.9, 0.94, 0.98];
         if (ice > 0) {
-          const dTone = 0.46 + (macro - 0.5) * 0.7 + (patchy - 0.5) * 0.5 + (grit - 0.5) * 0.35;
-          const snowC = paint3([0.58, 0.71, 0.9], [0.82, 0.89, 0.97], [0.98, 0.99, 1.0], dTone);
+          const dTone = 0.62 + (macro - 0.5) * 0.45 + (patchy - 0.5) * 0.3 + (ny - 0.9) * 1.1;
+          snowC = paint3([0.55, 0.66, 0.88], [0.8, 0.87, 0.96], [0.95, 0.97, 1.0], dTone);
           const shoreC = mix([0.5, 0.64, 0.74], [0.68, 0.78, 0.85], grit);
           topC = mix(topC, mix(snowC, shoreC, nearSea * 0.8), ice);
           lipC = mix(lipC, mul(snowC, 0.92), ice);
           rockLo = mix(rockLo, [0.22, 0.27, 0.4], ice);
           rockMd = mix(rockMd, [0.45, 0.51, 0.62], ice);
           rockHi = mix(rockHi, [0.8, 0.86, 0.93], ice);
-          flatness = flatness + (smooth(0.6, 0.68, ny + (stone - 0.5) * 0.25) - flatness) * ice;
+          flatness = flatness + (slopeStep(SLOPE_DEG.barranco, ny + (macro - 0.5) * 0.15) - flatness) * ice;
           mossy *= 1 - ice;
         }
+        // Visto de cima, os desenhos de perto (lajes, seixos, tufos, musgo) viram a cor média de cada faixa.
         let rockC = paint3(rockLo, rockMd, rockHi, stone);
+        rockC = mix(rockC, mul(snowC, 0.95), ice * 0.35);
         const moss = smooth(0.52, 0.74, nyRaw + (patchy - 0.5) * 0.3 + (stone - 0.5) * 0.3) * mossy * 0.6;
         rockC = mix(rockC, mul(topC, 0.82), moss);
-        rockC = mix(rockC, lipC, lip * 0.75);
-        c = mix(rockC, topC, flatness);
-        c = mul(c, 0.62 + (1.16 - 0.62) * hollow);
+        if (fl > 0) rockC = mix(rockC, [0.24, 0.42, 0.13], fl * 0.3);
+        const bankBase = mix(lipC, dirtC, mossy);
+        const screeC = mix(mul(bankBase, 0.78), paint3(rockLo, rockMd, rockHi, stone), 0.4);
+        const bankC = mix(bankBase, mul(topC, 0.88), 0.25 * mossy);
+        c = rockC;
+        c = mix(c, screeC, scree);
+        c = mix(c, bankC, bank);
+        c = mix(c, topC, flatness);
+        const bright = 1.16 - 0.14 * ice * flatness;
+        c = mul(c, 0.62 + (bright - 0.62) * hollow);
 
         const lava = lavaAt(x, z);
         if (lava > 0) {

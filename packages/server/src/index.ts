@@ -11,6 +11,7 @@ import {
   LAYER_ROOM,
   PORTAL_LAYERS,
   buildLayout,
+  existingLayer,
   getLayer1Custom,
   getLayerCustom,
   setLayer1Custom,
@@ -92,7 +93,7 @@ const server = new Server({
     });
     // Mapa editado de qualquer camada.
     app.get('/api/layer-custom/:id', (req, res) => {
-      res.json(getLayerCustom(Number(req.params.id) || 1));
+      res.json(getLayerCustom(existingLayer(req.params.id)));
     });
 
     // Contas: cadastro, login e conferência do token. Tentativas por IP são limitadas (anti força bruta).
@@ -191,7 +192,7 @@ const server = new Server({
     // Modo construtor: salva o que foi montado no banco (tabela layer_custom).
     app.use(express.json({ limit: '2mb' }));
     app.post('/dev/save-layer/:id', async (req, res) => {
-      const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
+      const layerId = existingLayer(req.params.id);
       const data = req.body as Partial<LayerCustomData>;
       // O editor só conhece o que cavou nesta sessão: mescla com os blocos do mapa já salvos
       // e preserva portal/mercador, senão salvar apagaria o mapa.
@@ -281,9 +282,9 @@ const server = new Server({
       portal: 'portals',
     } as const;
     /** Tipos de pincelada de volume aceitos no lote (sem `kind` é corte de rocha). */
-    const VOLUME_KINDS = new Set(['add', 'raise', 'lower', 'flat', 'level', 'smooth', 'ramp']);
+    const VOLUME_KINDS = new Set(['add', 'raise', 'lower', 'flat', 'level', 'smooth', 'ramp', 'box']);
     app.post('/dev/layer-item/:id', async (req, res) => {
-      const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
+      const layerId = existingLayer(req.params.id);
       const { op, tool, item } = req.body as {
         op?: string;
         tool?: keyof typeof ITEM_KEYS;
@@ -331,7 +332,7 @@ const server = new Server({
           if (num(b.radius) && (b.radius as number) > 0 && (b.radius as number) <= 40) {
             const edit: Record<string, number | string> = { x, y, z, radius: b.radius as number };
             if (typeof b.kind === 'string' && VOLUME_KINDS.has(b.kind)) edit.kind = b.kind;
-            for (const f of ['height', 'yaw', 'delta'] as const) if (num(b[f])) edit[f] = b[f] as number;
+            for (const f of ['height', 'yaw', 'delta', 'length'] as const) if (num(b[f])) edit[f] = b[f] as number;
             // Obra de pedra do editor (ponte, escada): as pinceladas dela saem juntas.
             if (typeof b.group === 'string' && /^[a-z0-9-]{1,40}$/.test(b.group)) edit.group = b.group;
             list.push(edit as { x: number; z: number });
@@ -403,7 +404,7 @@ const server = new Server({
     // Limpa todos os itens do editor da camada (pedras, colunas, árvores, grama, caminhos, escadas, terreno...),
     // mantendo a estrutura do mapa (blocos abertos, portal e mercador). O mapa anterior vai para o backup.
     app.post('/dev/layer-clear/:id', async (req, res) => {
-      const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
+      const layerId = existingLayer(req.params.id);
       const existing = getLayerCustom(layerId);
       const payload = {
         rocks: [],
@@ -461,7 +462,7 @@ try {
 }
 // Demais camadas: sem carregar aqui, o que foi posto nelas sumia a cada reinício do servidor (estava no banco, mas a
 // camada abria vazia), e a edição seguinte gravava a camada vazia por cima do banco.
-for (const layerId of [2, 3]) {
+for (const layerId of PORTAL_LAYERS.filter((l) => l !== 1)) {
   try {
     const stored = await loadLayerCustom(layerId);
     if (stored) setLayerCustom(layerId, stored);
@@ -472,7 +473,7 @@ for (const layerId of [2, 3]) {
 // Monta os mapas antes de aceitar conexões: a primeira montagem da Camada 1 (mapa de alturas grande, mar e lagos)
 // leva ~2 s e fica em cache. Feita aqui, a primeira sala abre na hora em vez de travar quem entra.
 markLag('preparar mapas (boot)');
-for (const layerId of [1, 2, 3]) {
+for (const layerId of PORTAL_LAYERS) {
   const t0 = performance.now();
   buildLayout(layerId, { deferRelief: true });
   console.log(`[mapa] camada ${layerId} pronta em ${Math.round(performance.now() - t0)} ms`);

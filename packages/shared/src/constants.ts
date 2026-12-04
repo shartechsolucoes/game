@@ -60,25 +60,14 @@ export const MAX_INPUT_BUDGET = 0.25;
 /** Inputs aceitos por segundo, por jogador (limite de mensagens). */
 export const MAX_INPUTS_PER_SECOND = 90;
 
-// Camada 1: Grutas de Fungos
-export const LAYER1_RADIUS = 38; // raio jogável da caverna (m)
-export const LAYER1_CEILING = 16; // altura do teto (m)
-export const LAYER1_SEED = 1997;
+/** Altura padrão (m) das colunas do editor sem altura salva (do tempo da caverna de blocos). */
+export const LAYER1_CEILING = 16;
 export const SPAWN_RADIUS = 4;
 
-// Camada 2 (Ilhas Suspensas): terreno baseado num modelo 3D, com mapa de alturas pré-calculado.
-/** Altura do "teto" (m): só limita projéteis e a câmera; o céu da camada é aberto. */
-export const LAYER2_CEILING = 160;
-// Camada 3 (Cidadela do Cânion Carmesim): terreno baseado num modelo 3D, com mapa de alturas pré-calculado.
-/** Altura do "teto" (m): só limita projéteis e a câmera; o céu da camada é aberto. */
-export const LAYER3_CEILING = 160;
+/** Altura do "teto" (m) da ilha: só limita projéteis, pilares e a câmera; o céu é aberto. */
+export const LAYER_CEILING = 160;
 /** Inclinação máxima que se consegue subir andando (altura/distância; 1 = 45°). Mais íngreme que isso é parede. */
 export const MAX_WALK_SLOPE = 1.1;
-
-/** Altura do teto da camada. */
-export function layerCeiling(layerId: number): number {
-  return layerId === 3 ? LAYER3_CEILING : LAYER2_CEILING; // as camadas 1 e 2 são ilhas a céu aberto
-}
 
 // Portais entre camadas
 /** Raio de interação do portal (m); entrar nele troca de camada. */

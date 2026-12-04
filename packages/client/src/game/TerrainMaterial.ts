@@ -16,6 +16,18 @@ import { biomeMap, lavaAt, type Heightmap, type LevelLayout } from '@ambar/share
 const TEX = '/assets/camada1/textures';
 /** Metros por repetição da grama e da areia. A rocha usa três repetições (perto, média e longe), no próprio shader. */
 const TILE = 3.2;
+/**
+ * Faixas de textura pela inclinação do chão, em graus: até `plano` fica a cobertura do bioma (grama, areia, neve,
+ * cinza); até `barranco`, terra com tufos; até `cascalho`, pedra solta; acima, paredão em lajes. A troca é suave em
+ * ±SLOPE_BLEND graus, e a borda ondula um pouco com ruído para não sair uma linha reta.
+ */
+const SLOPE_DEG = { plano: 30, barranco: 40, cascalho: 52 };
+const SLOPE_BLEND = 2.5;
+/** Cosseno do ângulo (o shader compara com a normal y), como literal GLSL. */
+const cosDeg = (deg: number) => Math.cos((deg * Math.PI) / 180).toFixed(4);
+/** smoothstep que vai de 0 (mais íngreme que `deg`) a 1 (mais plano). */
+const slopeStep = (deg: number, v: string) =>
+  `smoothstep(${cosDeg(deg + SLOPE_BLEND)}, ${cosDeg(deg - SLOPE_BLEND)}, ${v})`;
 
 class TriplanarPlugin extends MaterialPluginBase {
   constructor(
@@ -80,7 +92,8 @@ class TriplanarPlugin extends MaterialPluginBase {
     // As cores são escolhidas em sRGB (como numa paleta) e viram lineares no fim: sem isso tudo saía lavado.
     // As texturas pintadas são só tons (scripts/pintar-texturas-camada1.mjs); a cor vem do bioma, em três tons (sombra,
     // meio e luz). Rocha em três escalas (19, 61 e 193 m): nenhuma repetição aparece, nem de perto nem de longe.
-    // Regras: grama só em chão bem plano; na quina do barranco fica uma beira de terra (lip) e musgo na rocha menos em pé;
+    // Regras: uma textura por faixa de inclinação (SLOPE_DEG: plano, barranco de terra com tufos, cascalho, paredão em
+    // lajes); na zona de pedra das minas (crag) só o chão bem plano escapa da rocha;
     // vColor.r < 0,99 marca voxel dentro do morro (só rocha); vColor.g 0,98 marca leito de lago (areia em qualquer altura);
     // pintura do editor: vermelho = terra, verde = grama, azul = rocha, vermelho + verde = caminho;
     // mapa da água (terrainWater: nível em R e G, B = tem água): chão abaixo do nível vira areia molhada (pedra na
@@ -103,13 +116,83 @@ class TriplanarPlugin extends MaterialPluginBase {
         vec3 paint3(vec3 a, vec3 b, vec3 c, float t) {
           return t < 0.5 ? mix(a, b, clamp(t * 2.0, 0.0, 1.0)) : mix(b, c, clamp(t * 2.0 - 1.0, 0.0, 1.0));
         }
+        vec4 terrainSlab4(vec2 p) {
+          vec2 ip = floor(p);
+          vec2 fp = fract(p);
+          float d1 = 9.0;
+          float d2 = 9.0;
+          vec2 r1 = vec2(0.0);
+          vec2 id1 = vec2(0.0);
+          for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+              vec2 g = vec2(float(i), float(j));
+              vec2 o = fract(sin(vec2(dot(ip + g, vec2(127.1, 311.7)), dot(ip + g, vec2(269.5, 183.3)))) * 43758.5453);
+              vec2 r = g + 0.1 + o * 0.8 - fp;
+              float d = dot(r, r);
+              if (d < d1) { d2 = d1; d1 = d; r1 = r; id1 = ip + g; } else if (d < d2) { d2 = d; }
+            }
+          }
+          float h = fract(sin(dot(id1, vec2(41.3, 289.1))) * 43758.5453);
+          float a = h * 6.2832;
+          float tilt = dot(vec2(cos(a) * 0.45, 0.35 + sin(a) * 0.25), -r1);
+          float edge = sqrt(d2) - sqrt(d1);
+          float bevel = (1.0 - smoothstep(0.05, 0.3, edge)) * clamp(-r1.y * 2.5, 0.0, 1.0);
+          return vec4(h, edge, bevel, tilt);
+        }
+        vec4 terrainPebble(vec2 p) {
+          vec2 ip = floor(p);
+          vec2 fp = fract(p);
+          float d1 = 9.0;
+          vec2 r1 = vec2(0.0);
+          vec2 id1 = vec2(0.0);
+          for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+              vec2 g = vec2(float(i), float(j));
+              vec2 o = fract(sin(vec2(dot(ip + g, vec2(127.1, 311.7)), dot(ip + g, vec2(269.5, 183.3)))) * 43758.5453);
+              vec2 r = g + 0.25 + o * 0.5 - fp;
+              float d = dot(r, r);
+              if (d < d1) { d1 = d; r1 = r; id1 = ip + g; }
+            }
+          }
+          float h = fract(sin(dot(id1, vec2(41.3, 289.1))) * 43758.5453);
+          return vec4(h, sqrt(d1), -r1);
+        }
+        vec2 terrainStone(vec4 pb, float rad) {
+          float inside = 1.0 - smoothstep(rad - 0.05, rad, pb.y);
+          vec2 q = pb.zw / max(rad, 0.01);
+          float bulge = sqrt(max(0.0, 1.0 - dot(q, q)));
+          float lit = 0.35 + 0.45 * clamp(dot(vec3(q, bulge), normalize(vec3(-0.45, 0.55, 0.7))), 0.0, 1.0) + 0.12 * bulge;
+          float ring = (1.0 - smoothstep(rad, rad + 0.14, pb.y)) * (1.0 - inside);
+          return vec2(inside, inside > 0.0 ? lit : 1.0 - 0.4 * ring);
+        }
+        vec3 terrainBasalt(float u, float y) {
+          float c = u / 1.7;
+          float ic = floor(c);
+          float fc = c - ic;
+          float hc = fract(sin(ic * 78.233 + 1.3) * 43758.5453);
+          float face = fc < 0.28 + hc * 0.15 ? 1.0 : (fc < 0.66 + hc * 0.1 ? 0.74 : 0.52);
+          float seam = 1.0 - smoothstep(0.0, 0.045, min(fc, 1.0 - fc));
+          float jy = fract((y + hc * 9.0) / (2.2 + hc * 2.5));
+          float joint = (1.0 - smoothstep(0.0, 0.035, min(jy, 1.0 - jy))) * step(0.35, hc);
+          return vec3(face * (0.85 + hc * 0.3), seam, joint);
+        }
+        vec3 terrainSlab(vec2 p) {
+          vec4 s = terrainSlab4(p);
+          return vec3(s.x + s.w * 0.9, s.y, s.z);
+        }
+        vec3 terrainSlabs(vec2 uvX, vec2 uvZ, float wx, float wz) {
+          vec3 acc = vec3(0.0);
+          if (wx > 0.03) acc += terrainSlab(uvX) * wx;
+          if (wz > 0.03) acc += terrainSlab(uvZ) * wz;
+          return acc / max(0.0001, (wx > 0.03 ? wx : 0.0) + (wz > 0.03 ? wz : 0.0));
+        }
       `,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
         {
           vec3 nW = normalize(vNormalW);
+          vec3 pw = vPositionW;
           vec3 w = pow(abs(nW), vec3(4.0));
           w /= (w.x + w.y + w.z);
-          vec3 pw = vPositionW;
           float far = length(vEyePosition.xyz - pw);
 
           vec2 gUv = pw.xz * terrainParams.x;
@@ -131,7 +214,8 @@ class TriplanarPlugin extends MaterialPluginBase {
           float stone = 0.5 + (rN.r - 0.5) * (0.15 + 0.7 * kN) + (rM.r - 0.5) * (0.4 + 0.3 * kM) + (rL.r - 0.5) * 0.45;
           float strata = sin(pw.y * 0.36 + macro * 6.0 + patchy * 2.5);
           float streak = texture2D(terrainGround, vec2((pw.x + pw.z) * 0.031, pw.y * 0.006)).g;
-          stone += strata * 0.04 + (macro - 0.5) * 0.12 + (streak - 0.5) * 0.22;
+          float steepR = 1.0 - smoothstep(0.3, 0.62, abs(nW.y));
+          stone += strata * 0.04 * (1.0 - steepR) + (macro - 0.5) * 0.12 + (streak - 0.5) * 0.22 * (1.0 - 0.75 * steepR);
           float gaps = mix(1.0, rN.g, 0.35 * kN) * mix(1.0, rM.g, 0.2);
 
           vec2 suv = vec2((pw.x - terrainBiomeBox.x) * terrainBiomeBox.z, (pw.z - terrainBiomeBox.y) * terrainBiomeBox.w);
@@ -142,11 +226,12 @@ class TriplanarPlugin extends MaterialPluginBase {
 
           float beachEdge = 1.7 + (patchy - 0.5) * 2.0;
           float nearSea = 1.0 - smoothstep(terrainParams.y + beachEdge - 1.0, terrainParams.y + beachEdge, pw.y);
-          float ny = nW.y + (wob - 0.5) * 0.16 + (rN.r - 0.5) * 0.12 * kN;
-          float flatness = smoothstep(0.78, 0.83, ny);
-          float lip = smoothstep(0.66, 0.79, ny) * (1.0 - flatness);
+          float ny = nW.y + (wob - 0.5) * 0.07 + (rN.r - 0.5) * 0.05 * kN;
+          float flatness = ${slopeStep(SLOPE_DEG.plano, 'ny')};
+          float bank = ${slopeStep(SLOPE_DEG.barranco, 'ny')};
+          float scree = ${slopeStep(SLOPE_DEG.cascalho, 'ny')};
           #ifdef VERTEXCOLOR
-          if (vColor.r < 0.99) { flatness = 0.0; lip = 0.0; }
+          if (vColor.r < 0.99) { flatness = 0.0; bank = 0.0; }
           nearSea = max(nearSea, clamp((1.0 - vColor.g) * 50.0, 0.0, 1.0));
           #endif
           flatness = max(flatness, nearSea * smoothstep(0.55, 0.7, nW.y));
@@ -174,51 +259,155 @@ class TriplanarPlugin extends MaterialPluginBase {
           topC = mix(topC, sandC, nearSea);
           if (bw.g > 0.0) {
             vec3 duneC = paint3(vec3(0.72, 0.46, 0.24), vec3(0.89, 0.67, 0.39), vec3(0.98, 0.85, 0.6), 0.5 + (grit - 0.5) * 0.9 + (macro - 0.5) * 0.8 + (patchy - 0.5) * 0.3);
-            topC = mix(topC, duneC, bw.g);
-            lipC = mix(lipC, duneC * 0.85, bw.g);
-            rockLo = mix(rockLo, vec3(0.4, 0.17, 0.14), bw.g);
-            rockMd = mix(rockMd, mix(vec3(0.7, 0.34, 0.2), vec3(0.86, 0.55, 0.33), smoothstep(-0.3, 0.3, strata)), bw.g);
-            rockHi = mix(rockHi, vec3(0.97, 0.76, 0.5), bw.g);
+            float rip = sin(dot(pw.xz, vec2(0.55, 0.83)) * 3.4 + wob * 9.0 + patchy * 14.0);
+            duneC *= 1.0 + rip * 0.06 * (1.0 - smoothstep(15.0, 90.0, far));
+            float peakTop = smoothstep(0.6, 0.72, hollow);
+            topC = mix(topC, duneC, bw.g * (1.0 - peakTop));
+            lipC = mix(lipC, duneC * 0.85, bw.g * (1.0 - peakTop));
+            rockLo = mix(rockLo, vec3(0.42, 0.35, 0.29), bw.g);
+            rockMd = mix(rockMd, vec3(0.77, 0.69, 0.57), bw.g);
+            rockHi = mix(rockHi, vec3(0.95, 0.9, 0.78), bw.g);
             flatness = mix(flatness, max(flatness, smoothstep(0.6, 0.7, ny)), bw.g);
             mossy *= 1.0 - bw.g;
           }
           if (bw.a > 0.0) {
             vec3 ashC = paint3(vec3(0.1, 0.075, 0.07), vec3(0.24, 0.18, 0.16), vec3(0.4, 0.3, 0.25), 0.45 + (grit - 0.5) * 0.4 + (blade - 0.5) * 0.8 + (patchy - 0.5) * 0.7);
+            if (far < 140.0) {
+              vec4 cr = terrainSlab4(pw.xz / 2.8 + 3.0);
+              float kc = 1.0 - smoothstep(60.0, 140.0, far);
+              float cline = 1.0 - smoothstep(0.02, 0.06, cr.y);
+              ashC *= mix(1.0, (0.85 + cr.x * 0.3) * (1.0 - 0.55 * cline), kc);
+            }
             topC = mix(topC, ashC, bw.a);
             lipC = mix(lipC, ashC, bw.a);
-            rockLo = mix(rockLo, vec3(0.14, 0.08, 0.06), bw.a);
-            rockMd = mix(rockMd, vec3(0.42, 0.27, 0.19), bw.a);
-            rockHi = mix(rockHi, vec3(0.72, 0.5, 0.36), bw.a);
+            rockLo = mix(rockLo, vec3(0.07, 0.065, 0.075), bw.a);
+            rockMd = mix(rockMd, vec3(0.26, 0.22, 0.22), bw.a);
+            rockHi = mix(rockHi, vec3(0.56, 0.45, 0.38), bw.a);
             mossy *= 1.0 - bw.a;
           }
           float crag = smoothstep(30.0, 85.0, pw.y + (patchy - 0.5) * 30.0) * (1.0 - bw.b) * (1.0 - bw.a) * (1.0 - bw.g);
           if (crag > 0.0) {
-            rockLo = mix(rockLo, vec3(0.29, 0.18, 0.18), crag);
-            rockMd = mix(rockMd, vec3(0.6, 0.43, 0.31), crag);
-            rockHi = mix(rockHi, vec3(0.95, 0.78, 0.56), crag);
-            flatness = min(flatness, 1.0 - 0.85 * crag);
+            rockLo = mix(rockLo, vec3(0.36, 0.33, 0.3), crag);
+            rockMd = mix(rockMd, vec3(0.7, 0.66, 0.58), crag);
+            rockHi = mix(rockHi, vec3(0.92, 0.89, 0.8), crag);
+            float bare = 1.0 - 0.85 * crag * (1.0 - smoothstep(0.86, 0.93, ny));
+            flatness = min(flatness, bare);
+            bank = min(bank, bare);
             mossy *= 1.0 - crag;
           }
           float ice = max(bw.b, smoothstep(178.0, 198.0, pw.y) * (1.0 - bw.a));
+          vec3 snowC = vec3(0.9, 0.94, 0.98);
           if (ice > 0.0) {
-            float dTone = 0.46 + (macro - 0.5) * 0.7 + (patchy - 0.5) * 0.5 + (grit - 0.5) * 0.35;
-            vec3 snowC = paint3(vec3(0.58, 0.71, 0.9), vec3(0.82, 0.89, 0.97), vec3(0.98, 0.99, 1.0), dTone);
+            float drift = 1.0 - smoothstep(25.0, 160.0, far);
+            float dPh = dot(pw.xz, vec2(0.83, 0.55)) + wob * 7.0 + patchy * 12.0;
+            float dune = sin(dPh * 1.25) + 0.45 * sin(dPh * 3.1 + macro * 9.0);
+            float dTone = 0.62 + (macro - 0.5) * 0.45 + (patchy - 0.5) * 0.3 + (ny - 0.9) * 1.1 + dune * 0.06 * drift;
+            snowC = paint3(vec3(0.55, 0.66, 0.88), vec3(0.8, 0.87, 0.96), vec3(0.95, 0.97, 1.0), dTone);
             vec3 shoreC = mix(vec3(0.5, 0.64, 0.74), vec3(0.68, 0.78, 0.85), grit);
             topC = mix(topC, mix(snowC, shoreC, nearSea * 0.8), ice);
             lipC = mix(lipC, snowC * 0.92, ice);
             rockLo = mix(rockLo, vec3(0.22, 0.27, 0.4), ice);
             rockMd = mix(rockMd, vec3(0.45, 0.51, 0.62), ice);
             rockHi = mix(rockHi, vec3(0.8, 0.86, 0.93), ice);
-            flatness = mix(flatness, smoothstep(0.6, 0.68, ny + (stone - 0.5) * 0.25), ice);
+            flatness = mix(flatness, ${slopeStep(SLOPE_DEG.barranco, 'ny + (macro - 0.5) * 0.15')}, ice);
             mossy *= 1.0 - ice;
           }
 
+          float cliff = 1.0 - scree;
+          float ledge = 0.0;
+          float redBand = 0.0;
+          if (cliff > 0.0 && far < 1100.0) {
+            float wq = w.x + w.z + 0.0001;
+            vec2 warp = vec2(texture2D(terrainGround, vec2(pw.y * 0.019, (pw.x - pw.z) * 0.011)).g, texture2D(terrainGround, vec2((pw.x + pw.z) * 0.013 + 0.41, pw.y * 0.023)).g) - 0.5;
+            vec2 uvX = vec2(pw.z, pw.y) + warp * vec2(2.4, 1.4);
+            vec2 uvZ = vec2(pw.x, pw.y) + warp * vec2(2.4, 1.4);
+            vec3 big = terrainSlabs(uvX / vec2(19.0, 7.5), uvZ / vec2(19.0, 7.5), w.x / wq, w.z / wq);
+            float cMask = (texture2D(terrainGround, uvX * 0.031 + 0.23).g * w.x + texture2D(terrainGround, uvZ * 0.031 + 0.57).g * w.z) / wq;
+            float kBig = 1.0 - smoothstep(600.0, 1100.0, far);
+            float slabTone = (big.x - 0.5) * 0.65 * (1.0 - 0.45 * smoothstep(150.0, 500.0, far));
+            float crack = (1.0 - smoothstep(0.015, 0.05, big.y)) * (1.0 - smoothstep(110.0, 420.0, far)) * mix(0.3, 1.0, smoothstep(0.4, 0.6, cMask));
+            float bevel = big.z * (1.0 - smoothstep(300.0, 800.0, far));
+            float kNear = 1.0 - smoothstep(60.0, 150.0, far);
+            if (kNear > 0.0) {
+              vec3 sm = terrainSlabs(uvX / vec2(5.5, 2.4), uvZ / vec2(5.5, 2.4), w.x / wq, w.z / wq);
+              float sMask = smoothstep(0.5, 0.62, cMask + (sm.x - 0.5) * 0.25);
+              slabTone += (sm.x - 0.5) * 0.25 * kNear;
+              crack = max(crack, (1.0 - smoothstep(0.02, 0.06, sm.y)) * 0.7 * kNear * sMask);
+              bevel = max(bevel, sm.z * kNear * (0.4 + 0.6 * sMask));
+            }
+            crack *= 1.0 - 0.65 * ice;
+            slabTone *= 1.0 - 0.4 * ice;
+            float k = cliff * kBig;
+            stone = mix(stone, 0.5 + (stone - 0.5) * 0.3 + slabTone + bevel * 0.18, k);
+            gaps = mix(gaps, (1.0 - 0.55 * crack), k);
+            ledge = bevel * k;
+            if (ice > 0.01) {
+              float fr = texture2D(terrainGround, vec2((uvX.x * w.x + uvZ.x * w.z) / wq * 0.09, pw.y * 0.012)).g;
+              gaps *= 1.0 - 0.16 * ice * k * smoothstep(0.55, 0.8, fr);
+            }
+            if (bw.g > 0.01) {
+              float ly = (pw.y + warp.x * 2.2 + (macro - 0.5) * 6.0) / 1.6;
+              float li = floor(ly);
+              float lf = ly - li;
+              float lh = fract(sin(li * 12.9898 + 4.1) * 43758.5453);
+              float shelf = (1.0 - smoothstep(0.0, 0.12, lf)) * (1.0 - smoothstep(200.0, 600.0, far));
+              float lipHi = smoothstep(0.82, 1.0, lf);
+              float dk = k * bw.g;
+              stone = mix(stone, 0.5 + (lh - 0.5) * 0.55 + lipHi * 0.15 + (stone - 0.5) * 0.25 + (big.x - 0.5) * 0.15, dk);
+              gaps = mix(gaps, (1.0 - 0.4 * shelf) * (1.0 - 0.3 * crack * step(0.5, cMask)), dk);
+              redBand = step(0.72, lh) * dk;
+            }
+            if (bw.a > 0.01) {
+              vec3 bX = terrainBasalt(pw.z + warp.x * 0.4, pw.y);
+              vec3 bZ = terrainBasalt(pw.x + warp.y * 0.4, pw.y);
+              vec3 bt = (bX * w.x + bZ * w.z) / wq;
+              float vk = k * bw.a;
+              float lines = max(bt.y, bt.z) * (1.0 - smoothstep(80.0, 300.0, far));
+              stone = mix(stone, 0.42 + (bt.x - 0.75) * 1.1 + (stone - 0.5) * 0.15, vk);
+              gaps = mix(gaps, 1.0 - 0.7 * lines, vk);
+            }
+          }
           vec3 rockC = paint3(rockLo, rockMd, rockHi, stone) * gaps;
+          rockC *= mix(vec3(1.0), vec3(1.1, 0.86, 0.74), redBand);
+          if (bw.r > 0.01) {
+            vec3 mossC = paint3(vec3(0.12, 0.25, 0.08), vec3(0.24, 0.42, 0.13), vec3(0.42, 0.58, 0.2), 0.5 + (blade - 0.5) * 0.6 + (stone - 0.5) * 0.5);
+            float mz = ledge * 2.0 + (patchy - 0.45) * 1.2 + (nW.y - 0.2) * 0.8;
+            rockC = mix(rockC, mossC, bw.r * smoothstep(0.35, 0.7, mz) * 0.85);
+          }
+          float rime = smoothstep(0.15, 0.5, ledge + (nW.y - 0.3) * 0.8 + (patchy - 0.5) * 0.5);
+          rockC = mix(rockC, snowC * 0.95, ice * rime * 0.85);
           float moss = smoothstep(0.52, 0.74, nW.y + (patchy - 0.5) * 0.3 + (stone - 0.5) * 0.3) * mossy * 0.6;
           rockC = mix(rockC, topC * 0.82, moss);
-          rockC = mix(rockC, lipC, lip * 0.75);
-          surfaceAlbedo = mix(rockC, topC, flatness);
-          surfaceAlbedo *= mix(0.62, 1.16, hollow);
+          vec3 bankBase = mix(lipC, dirtC, mossy);
+          if (bw.r > 0.01) {
+            float leafy = smoothstep(0.58, 0.68, gA.b * 0.55 + gB.r * 0.45 + (patchy - 0.5) * 0.3);
+            vec3 leafC = mix(vec3(0.55, 0.3, 0.12), vec3(0.62, 0.5, 0.18), gB.b);
+            bankBase = mix(bankBase, leafC, bw.r * leafy * 0.75 * (1.0 - smoothstep(20.0, 80.0, far)));
+          }
+          vec3 screeC = rockC;
+          if (scree > 0.001 && bank < 0.999) {
+            vec3 dirtS = bankBase * 0.78;
+            vec3 rockAvg = paint3(rockLo, rockMd, rockHi, stone);
+            float kP = 1.0 - smoothstep(18.0, 60.0, far);
+            screeC = mix(dirtS, rockAvg, 0.3);
+            if (kP > 0.0) {
+              vec4 pb = terrainPebble(pw.xz / 0.5);
+              float has = step(0.45, pb.x);
+              float ang = atan(pb.w, pb.z);
+              float lump = 1.0 + 0.22 * sin(ang * 3.0 + pb.x * 40.0) + 0.12 * sin(ang * 5.0 + pb.x * 17.0);
+              vec4 pq = vec4(pb.x, pb.y / lump, pb.zw / lump);
+              vec2 st = terrainStone(pq, 0.17 + fract(pb.x * 7.1) * 0.14);
+              vec3 pebC = mix(dirtS, paint3(rockLo, rockMd, rockHi, 0.34 + fract(pb.x * 13.7) * 0.22), 0.6) * (0.75 + 0.4 * st.y);
+              screeC = mix(screeC, mix(dirtS * mix(1.0, mix(1.0, st.y, 0.6), has), pebC, st.x * has), kP);
+            }
+          }
+          float tuft = smoothstep(0.6, 0.72, blade * 0.4 + patchy * 0.5 + wob * 0.35 + (flatness - 0.5) * 0.3);
+          vec3 bankC = mix(bankBase, topC * 0.88, tuft * mossy);
+          surfaceAlbedo = rockC;
+          surfaceAlbedo = mix(surfaceAlbedo, screeC, scree);
+          surfaceAlbedo = mix(surfaceAlbedo, bankC, bank);
+          surfaceAlbedo = mix(surfaceAlbedo, topC, flatness);
+          surfaceAlbedo *= mix(0.62, mix(1.16, 1.02, ice * flatness), hollow);
           vec2 puv = vec2((vPositionW.x - terrainPaintBox.x) * terrainPaintBox.z, 1.0 - (vPositionW.z - terrainPaintBox.y) * terrainPaintBox.w);
           vec4 pt = texture2D(terrainPaint, puv);
           if (pt.a > 0.01 && puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0) {

@@ -1,7 +1,5 @@
 import {
   GRID_CELL,
-  LAYER3_CITADEL,
-  LAYER3_RIM_WIDTH,
   MAX_WALK_SLOPE,
   MESHY_CATALOG,
   PIECE_SHAPES,
@@ -20,8 +18,6 @@ import {
   type Heightmap,
   type LevelLayout,
 } from '@ambar/shared';
-import { SURFACE_COLORS } from '../game/Level2.ts';
-import { canyonGroundColor } from '../game/Level3.ts';
 import { ROAD_PREFIX } from '../game/Trails.ts';
 import illustrated from './layer1-mapa.json' with { type: 'json' };
 
@@ -35,12 +31,18 @@ const RASTER_MAX = 1100;
 const MAP_WATER: Rgb = [0.2, 0.52, 0.76];
 
 type Rgb = readonly [number, number, number];
+/** Cores do chão por tipo de superfície do mapa de alturas (g grama, r rocha, b madeira, d terra, p trilha). */
+const SURFACE_COLORS: Record<string, Rgb> = {
+  g: [0.34, 0.58, 0.12],
+  r: [0.6, 0.53, 0.42],
+  b: [0.5, 0.32, 0.17],
+  d: [0.56, 0.37, 0.2],
+  p: [0.56, 0.54, 0.5],
+};
 
 /** Fundo do radar e do mapa: o que existe além do chão em cada camada (rocha, céu, poeira). */
 const BACKGROUNDS: Record<number, { inner: string; outer: string }> = {
   1: { inner: 'rgba(46, 150, 175, 0.95)', outer: 'rgba(24, 100, 130, 0.95)' },
-  2: { inner: 'rgba(72, 122, 160, 0.95)', outer: 'rgba(32, 66, 98, 0.95)' },
-  3: { inner: 'rgba(48, 20, 15, 0.95)', outer: 'rgba(22, 8, 7, 0.95)' },
 };
 
 export interface Landmark {
@@ -66,6 +68,7 @@ export interface LayerMap {
 
 /** Pontos para onde o jogador pode querer ir; o radar os mantém presos na borda quando estão longe. */
 export function layerLandmarks(level: LevelLayout, layerId: number): Landmark[] {
+  void layerId; // marcos próprios de cada camada entram aqui (a Cidadela da antiga Camada 3 saiu)
   const marks: Landmark[] = level.portals.map((p) => ({
     x: p.x,
     z: p.z,
@@ -80,10 +83,6 @@ export function layerLandmarks(level: LevelLayout, layerId: number): Landmark[] 
   for (const g of digGroups(level)) {
     const label = g.count > 1 ? `Escavação (${g.count})` : 'Escavação';
     marks.push({ x: g.x, z: g.z, label, color: 'rgba(235, 140, 60, 0.95)', ring: true });
-  }
-  if (layerId === 3) {
-    const { x, z } = LAYER3_CITADEL;
-    marks.push({ x, z, label: 'Cidadela', color: 'rgba(255, 150, 70, 0.95)', ring: false });
   }
   return marks;
 }
@@ -172,7 +171,7 @@ export function renderLayerMap(level: LevelLayout, layerId: number): LayerMap {
       layerId === 1
         ? illustratedGround(level)
         : level.heightmap
-          ? terrainGround(level, level.heightmap, layerId)
+          ? terrainGround(level, level.heightmap)
           : caveGround(level);
     const d = Math.min(PX_PER_METER, MAX_SIDE / Math.max(g.widthM, g.heightM));
     const c = document.createElement('canvas');
@@ -204,8 +203,8 @@ interface Ground {
   paint(ctx: CanvasRenderingContext2D, density: number): void;
 }
 
-/** Camadas 2 e 3 (mapa de alturas): um pixel por célula, com a mesma cor do terreno, sombra do relevo e paredes escuras. */
-function terrainGround(level: LevelLayout, hm: Heightmap, layerId: number): Ground {
+/** Camada sem ilustração (mapa de alturas): um pixel por célula, com a mesma cor do terreno, sombra do relevo e paredes escuras. */
+function terrainGround(level: LevelLayout, hm: Heightmap): Ground {
   const { cols, rows, cell, minX, minZ, surface } = hm;
   const flow = waterGrid(level) === hm ? waterFlow(level) : undefined;
   const h = (i: number, j: number) => groundHeight(level, minX + i * cell, minZ + j * cell);
@@ -229,14 +228,6 @@ function terrainGround(level: LevelLayout, hm: Heightmap, layerId: number): Grou
       j0 = Math.min(j0, j);
       j1 = Math.max(j1, j);
     }
-  }
-  // A muralha da Camada 3 é só o fim do mundo: fica uma linha dela, como contorno.
-  const rimCells = layerId === 3 ? Math.ceil(LAYER3_RIM_WIDTH / cell) : 0;
-  if (rimCells) {
-    i0 += rimCells - 1;
-    i1 -= rimCells - 1;
-    j0 += rimCells - 1;
-    j1 -= rimCells - 1;
   }
   // Mapa grande (a Camada 1 tem ~7 milhões de pontos): um pixel a cada `S` células. A imagem final já sai com no
   // máximo MAX_SIDE px, e desenhar tudo travava a entrada no jogo por segundos.
@@ -263,8 +254,7 @@ function terrainGround(level: LevelLayout, hm: Heightmap, layerId: number): Grou
       const k = j * cols + i;
       let color: Rgb;
       const wet = flow && flow.kind[k] !== 0;
-      if (layerId === 3) color = canyonGroundColor(here);
-      else if (wet) {
+      if (wet) {
         color = MAP_WATER;
       } else {
         // Água pintada sem água (não formou lago) é terra no mapa também.
@@ -274,8 +264,7 @@ function terrainGround(level: LevelLayout, hm: Heightmap, layerId: number): Grou
 
       // Luz vinda do noroeste; quem não dá para escalar (ou é chão bloqueado) fica mais escuro.
       let light = 1 + Math.max(-0.4, Math.min(0.4, (dx - dz) * 0.35));
-      const rim = Math.min(i, cols - 2 - i, j, rows - 2 - j) < rimCells;
-      const wall = rim || Math.hypot(dx, dz) > MAX_WALK_SLOPE;
+      const wall = Math.hypot(dx, dz) > MAX_WALK_SLOPE;
       if (wall) light *= 0.38;
       else if (isBlockedGround(level, minX + (i + 0.5) * cell, minZ + (j + 0.5) * cell)) light *= 0.5;
       if (surface && !(drawn(i - S, j) && drawn(i + S, j) && drawn(i, j - S) && drawn(i, j + S))) light *= 0.55;
@@ -421,6 +410,12 @@ function drawDigs(
   for (const s of editShapes(level)) {
     // Elevar e Rebaixar (sem chão reto) e Aplainar/Alisar só mudam a altura do chão: ficam no relevo.
     if (s.op === 'flat' || s.cap === Infinity) continue;
+    // Ponte de madeira (tábuas em caixa): cor de madeira, na largura do piso.
+    if (s.box) {
+      ctx.fillStyle = 'rgba(150, 98, 52, 0.95)';
+      dot(s.x, s.z, Math.max(0.5, s.box.hw));
+      continue;
+    }
     // Rocha criada: no jogo o topo dela ganha o chão do bioma, então fica num tom de terra com grama.
     if (s.op === 'add') ctx.fillStyle = 'rgba(146, 156, 104, 0.95)';
     else {

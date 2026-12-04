@@ -16,7 +16,6 @@ import { createPortalVisual } from './game/Portal.ts';
 import { addPieceInstance } from './game/Pieces.ts';
 import { Spider } from './game/Spider.ts';
 import { Snake } from './game/Snake.ts';
-import { buildLevel2 } from './game/Level2.ts';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
@@ -34,7 +33,6 @@ const gm = new StandardMaterial('gm', scene);
 gm.diffuseColor = new Color3(0.86, 0.72, 0.5);
 gm.specularColor = Color3.Black();
 ground.material = gm;
-if (new URLSearchParams(location.search).get('group') === 'island') ground.setEnabled(false);
 
 const group = new URLSearchParams(location.search).get('group') ?? 'trees';
 let center: Vector3;
@@ -61,10 +59,6 @@ if (group === 'trees') {
   });
   center = new Vector3(0, 1.5, 0);
   radius = 16;
-} else if (group === 'island') {
-  buildLevel2(scene, 1);
-  center = new Vector3(0, 0, -10);
-  radius = 190;
 } else {
   createPortalVisual(scene, -9, 0, 2.2, 0, 0);
   const w = new TransformNode('wall', scene);

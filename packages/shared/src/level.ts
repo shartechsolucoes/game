@@ -6,9 +6,7 @@
 
 import {
   GRID_CELL,
-  GRID_MAX_RADIUS,
-  LAYER2_CEILING,
-  LAYER3_CEILING,
+  LAYER_CEILING,
   PORTAL_RADIUS,
   CREATURE_KINDS,
   isCreatureKind,
@@ -30,12 +28,7 @@ import {
   valleyLakeBed,
   type SeaInfo,
 } from './terrain.ts';
-import { flattenLakes } from './water.ts';
-import layer2HeightRaw from './layer2-height.json' with { type: 'json' };
-import layer3HeightRaw from './layer3-height.json' with { type: 'json' };
 import layer1HeightRaw from './layer1-height.json' with { type: 'json' };
-import layer1CustomRaw from './layer1-custom.json' with { type: 'json' };
-import { ISLAND_SCATTER, ISLAND_TERRAIN } from './island.ts';
 
 export interface CircleCollider {
   x: number;
@@ -81,7 +74,8 @@ export interface Portal {
 /**
  * Uma edição de volume (Camada 1). Sem `kind` é o corte de rocha (Remover bloco). `kind`: 'add' (Criar), 'raise'
  * (Elevar), 'lower' (Rebaixar), 'flat' (Aplainar antigo, enche a bola toda), 'level' (Aplainar: plano na altura `y`,
- * enchendo só onde já há chão), 'smooth' (Alisar, plano inclinado: `delta` é
+ * enchendo só onde já há chão), 'box' (tábua da ponte de madeira: caixa com topo inclinado), 'smooth' (Alisar, plano
+ * inclinado: `delta` é
  * a inclinação e `yaw` a direção). `height` é a meia altura do volume de Elevar e Rebaixar (m).
  */
 export interface DugEdit {
@@ -93,6 +87,8 @@ export interface DugEdit {
   height?: number;
   yaw?: number;
   delta?: number;
+  /** Caixa (kind 'box'): meio comprimento (m) ao longo de `yaw`; `radius` é a meia largura e `height` a espessura. */
+  length?: number;
   /** Obra de pedra do editor (ponte ou escada) de que a pincelada faz parte: é removida junto com as outras. */
   group?: string;
 }
@@ -153,9 +149,7 @@ export interface LevelLayout {
   tunnels?: TunnelModule[];
   /** Peças de construção encaixáveis; `y` é a altura absoluta da base. */
   pieces?: PlacedPiece[];
-  /** Chão com colinas (ver terrain.ts). Sem isto o chão é plano em y=0. */
-  rough?: boolean;
-  /** Mapa de alturas pré-calculado (Camada 3): o chão vem dele em vez de ruído. */
+  /** Mapa de alturas: o chão vem dele. Sem ele o chão é plano em y = 0 (só páginas de teste). */
   heightmap?: Heightmap;
 }
 
@@ -170,6 +164,12 @@ export interface Heightmap {
   scale: number;
   offset: [number, number, number];
   data: number[];
+  /**
+   * Teto de rocha (camada subterrânea): altura (cm) da base do teto em cada ponto da grade, na mesma grade de `data`;
+   * NaN onde é céu aberto. A coluna vira duas faixas de rocha, até o chão e a partir do teto (ver ceilingHeight e
+   * editSpans em terrain.ts). Teto no chão ou abaixo dele é rocha maciça (parede). Sem o campo, nada muda.
+   */
+  ceilingData?: Float32Array;
   /** Alturas do modelo antes das pinceladas do editor (Camada 1): valem dentro do terreno de voxels (ver terrain.ts). */
   baseData?: number[];
   /**
@@ -201,11 +201,6 @@ export interface Heightmap {
    * novo, então o cliente o tira dali e desenha a grade.
    */
   shore?: Uint8Array;
-  /**
-   * Entre os pontos da grade, o chão é uma curva suave (bicúbica) em vez de dois triângulos planos.
-   * Só a Camada 2 usa; o visual subdivide cada célula para desenhar essa curva (ver heightmapAt em terrain.ts).
-   */
-  smooth?: boolean;
 }
 
 export interface LakeMap {
@@ -262,8 +257,17 @@ export interface PlacedPortal {
   kind: string;
 }
 
-/** Camadas que existem hoje: o destino de um portal é uma delas. */
-export const PORTAL_LAYERS = [1, 2, 3] as const;
+/**
+ * Camadas que existem hoje: o destino de um portal é uma delas. As antigas 2 (Ilhas Suspensas) e 3 (Cânion) saíram;
+ * portais salvos que levavam a elas são ignorados (resolvePortals).
+ */
+export const PORTAL_LAYERS: readonly number[] = [1];
+
+/** Camada válida para entrar: a pedida, se existe, senão a 1 (ex.: jogador que saiu do jogo numa camada removida). */
+export function existingLayer(layerId: unknown): number {
+  const n = Number(layerId);
+  return PORTAL_LAYERS.includes(n) ? n : 1;
+}
 
 /**
  * Ponto de uma trilha de terra (ferramenta Trilha do editor; só visual). Os pontos com o mesmo `kind` (id da trilha),
@@ -311,32 +315,6 @@ export interface LayerCustomData {
   /** Posições do portal e do mercador quando o mapa vem pronto (substitui a caverna semente). */
   portal?: Vec2;
   merchant?: Vec2;
-}
-
-/**
- * Encosta cada portal na parede mais próxima: ele fica em pé, a ~2,4 m da fronteira do bloco, virado para o espaço aberto.
- * Sem parede por perto (14 m), o portal fica onde estava.
- */
-export function snapPortalsToWall(portals: Portal[], openCells: Set<string>): Portal[] {
-  const isOpen = (x: number, z: number) => openCells.has(cellKey(...worldToCell(x, z)));
-  return portals.map((p) => {
-    let best: { dist: number; dx: number; dz: number } | null = null;
-    for (let i = 0; i < 32; i++) {
-      const a = (i / 32) * Math.PI * 2;
-      const dx = Math.sin(a);
-      const dz = Math.cos(a);
-      for (let d = 0.25; d <= 14; d += 0.25) {
-        if (!isOpen(p.x + dx * d, p.z + dz * d)) {
-          if (!best || d < best.dist) best = { dist: d, dx, dz };
-          break;
-        }
-      }
-    }
-    if (!best) return p;
-    const gap = 2.4; // as paredes desenhadas avançam até ~1,8 m além da fronteira do bloco
-    const back = best.dist - gap;
-    return { ...p, x: p.x + best.dx * back, z: p.z + best.dz * back, yaw: Math.atan2(-best.dx, -best.dz) };
-  });
 }
 
 /** Os portais editados (se a camada tem a lista) no lugar dos de fábrica. Os do editor ficam exatamente onde foram postos. */
@@ -427,134 +405,7 @@ export function isCellOpen(level: LevelLayout, x: number, z: number): boolean {
   return level.openCells.has(cellKey(cx, cz));
 }
 
-/** Abre todos os blocos dentro de `radius` metros de (x,z), sem passar de `maxRadius` do centro do mundo. */
-export function openCellsAround(openCells: Set<string>, x: number, z: number, radius: number, maxRadius: number): void {
-  const [ccx, ccz] = worldToCell(x, z);
-  const reach = Math.ceil(radius / GRID_CELL) + 1;
-  for (let dcx = -reach; dcx <= reach; dcx++) {
-    for (let dcz = -reach; dcz <= reach; dcz++) {
-      const cx = ccx + dcx;
-      const cz = ccz + dcz;
-      const c = cellCenter(cx, cz);
-      if (Math.hypot(c.x - x, c.z - z) > radius) continue;
-      if (Math.hypot(c.x, c.z) > maxRadius) continue;
-      openCells.add(cellKey(cx, cz));
-    }
-  }
-}
-
-/** Ponto mais próximo de (px,pz) no segmento a-b. */
-export function closestPointOnSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): Vec2 {
-  const abx = bx - ax;
-  const abz = bz - az;
-  const lenSq = abx * abx + abz * abz || 1;
-  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
-  return { x: ax + abx * t, z: az + abz * t };
-}
-
-/** Teste par-ímpar (ray casting): o ponto está dentro do polígono? */
-export function pointInPolygon(x: number, z: number, poly: Polygon): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i].x;
-    const zi = poly[i].z;
-    const xj = poly[j].x;
-    const zj = poly[j].z;
-    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
-/** Ponto médio de uma aresta do polígono e sua normal apontando para fora (longe do centróide). */
-function edgeMidpointAndOutwardNormal(poly: Polygon, edgeIndex: number): { mid: Vec2; normal: Vec2 } {
-  const a = poly[edgeIndex];
-  const b = poly[(edgeIndex + 1) % poly.length];
-  const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
-  const ex = b.x - a.x;
-  const ez = b.z - a.z;
-  const len = Math.hypot(ex, ez) || 1;
-  let nx = -ez / len;
-  let nz = ex / len;
-  let cx = 0;
-  let cz = 0;
-  for (const p of poly) {
-    cx += p.x;
-    cz += p.z;
-  }
-  cx /= poly.length;
-  cz /= poly.length;
-  if (nx * (mid.x - cx) + nz * (mid.z - cz) < 0) {
-    nx = -nx;
-    nz = -nz;
-  }
-  return { mid, normal: { x: nx, z: nz } };
-}
-
-/** Marca como abertos os blocos cujo centro caia dentro do polígono, de um corredor ou de uma sala. */
-function rasterizeSeed(
-  openCells: Set<string>,
-  outline: Polygon,
-  corridors: { x1: number; z1: number; x2: number; z2: number; halfWidth: number }[],
-  rooms: Room[],
-): void {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const p of outline) {
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z);
-    maxZ = Math.max(maxZ, p.z);
-  }
-  for (const r of rooms) {
-    minX = Math.min(minX, r.x - r.radius);
-    maxX = Math.max(maxX, r.x + r.radius);
-    minZ = Math.min(minZ, r.z - r.radius);
-    maxZ = Math.max(maxZ, r.z + r.radius);
-  }
-
-  const cx0 = Math.floor(minX / GRID_CELL) - 1;
-  const cx1 = Math.ceil(maxX / GRID_CELL) + 1;
-  const cz0 = Math.floor(minZ / GRID_CELL) - 1;
-  const cz1 = Math.ceil(maxZ / GRID_CELL) + 1;
-
-  for (let cx = cx0; cx <= cx1; cx++) {
-    for (let cz = cz0; cz <= cz1; cz++) {
-      const c = cellCenter(cx, cz);
-      const inOutline = pointInPolygon(c.x, c.z, outline);
-      const inCorridor = corridors.some((co) => {
-        const cp = closestPointOnSegment(c.x, c.z, co.x1, co.z1, co.x2, co.z2);
-        return Math.hypot(c.x - cp.x, c.z - cp.z) <= co.halfWidth;
-      });
-      const inRoom = rooms.some((r) => Math.hypot(c.x - r.x, c.z - r.z) <= r.radius);
-      if (inOutline || inCorridor || inRoom) openCells.add(cellKey(cx, cz));
-    }
-  }
-}
-
-// Contorno orgânico usado só como semente da forma inicial da Camada 1 — uma caverna alongada.
-const LAYER1_SEED_OUTLINE: Polygon = [
-  { x: -4, z: 36 },
-  { x: 10, z: 33 },
-  { x: 16, z: 25 },
-  { x: 11, z: 19 },
-  { x: 20, z: 16 },
-  { x: 17, z: 6 },
-  { x: 11, z: -2 },
-  { x: 15, z: -12 },
-  { x: 8, z: -22 },
-  { x: 1, z: -34 },
-  { x: -6, z: -25 },
-  { x: -12, z: -16 },
-  { x: -16, z: -5 },
-  { x: -11, z: 7 },
-  { x: -18, z: 17 },
-  { x: -13, z: 28 },
-];
-
-/** A Camada 1 é a ilha: os dados antigos da caverna (layer1-custom.json) só servem a `buildCaveLayer1`. */
+/** Dados do editor da Camada 1 (do banco; vazios até o servidor ou o cliente carregarem). */
 let layer1Custom: Partial<LayerCustomData> = {};
 const otherLayerCustom = new Map<number, Partial<LayerCustomData>>();
 
@@ -585,166 +436,6 @@ export function setLayerCustom(layerId: number, data: Partial<LayerCustomData>):
   if (layerId === 1) layer1Custom = data;
   else otherLayerCustom.set(layerId, data);
   for (const cb of customListeners) cb(layerId);
-}
-
-/** Camada 1 antiga (caverna de blocos), desativada: ninguém entra nela, o código fica guardado. */
-export function buildCaveLayer1(): LevelLayout {
-  const preset = layer1CustomRaw as unknown as Partial<LayerCustomData>;
-  if (preset.portal && preset.merchant) return buildLayer1FromMap(preset);
-  const outline = LAYER1_SEED_OUTLINE;
-
-  // Câmara do mercador: uma sala fora da caverna principal, ligada por um corredor estreito —
-  // tudo isso vira só blocos abertos na malha, igual ao resto.
-  const { mid: attach, normal: outDir } = edgeMidpointAndOutwardNormal(outline, 3);
-  const corridorLength = 7;
-  const corridorHalfWidth = 1.3;
-  const corridorEnd = { x: attach.x + outDir.x * corridorLength, z: attach.z + outDir.z * corridorLength };
-  const merchantRadius = 6;
-  const merchantCenter = {
-    x: corridorEnd.x + outDir.x * merchantRadius,
-    z: corridorEnd.z + outDir.z * merchantRadius,
-  };
-
-  const rooms: Room[] = [
-    { x: merchantCenter.x, z: merchantCenter.z, radius: merchantRadius, feature: 'merchant', wallHeight: 3.8 },
-  ];
-
-  // Portal para a Camada 2, na ponta mais estreita da caverna.
-  const portalPoint = { x: 1, z: -34 };
-  const portalDist = Math.hypot(portalPoint.x, portalPoint.z) || 1;
-  const portalDir = { x: portalPoint.x / portalDist, z: portalPoint.z / portalDist };
-  const portals: Portal[] = [
-    { x: portalPoint.x + portalDir.x * 2, z: portalPoint.z + portalDir.z * 2, radius: PORTAL_RADIUS, targetLayer: 2 },
-  ];
-
-  const openCells = new Set<string>();
-  rasterizeSeed(
-    openCells,
-    outline,
-    [{ x1: attach.x, z1: attach.z, x2: corridorEnd.x, z2: corridorEnd.z, halfWidth: corridorHalfWidth }],
-    rooms,
-  );
-
-  // Camada 1 começa sem pedras/colunas/cogumelos sorteados: tudo é montado à mão no modo
-  // construtor e salvo em layer1-custom.json — inclusive os blocos abertos a mais (escavação).
-  const custom = layer1CustomRaw as unknown as Partial<LayerCustomData>;
-  const rocks: CircleCollider[] = (custom.rocks ?? []).map((r) => ({
-    x: r.x,
-    z: r.z,
-    radius: r.radius ?? 1,
-    height: r.height ?? 1.2,
-    y: r.y,
-    yaw: r.yaw,
-    kind: r.kind,
-  }));
-  const pillars: CircleCollider[] = (custom.pillars ?? []).map((p) => ({
-    x: p.x,
-    z: p.z,
-    radius: p.radius ?? 1.4,
-    height: p.height ?? 16,
-  }));
-  const mushrooms: LevelLayout['mushrooms'] = (custom.mushrooms ?? []).map((m) => ({
-    x: m.x,
-    z: m.z,
-    scale: m.scale ?? 0.8,
-    y: m.y,
-    yaw: m.yaw,
-  }));
-  for (const [cx, cz] of custom.openCells ?? []) {
-    if (Math.hypot(cx * GRID_CELL, cz * GRID_CELL) <= GRID_MAX_RADIUS) openCells.add(cellKey(cx, cz));
-  }
-
-  return {
-    radius: GRID_MAX_RADIUS,
-    openCells,
-    rocks,
-    pillars,
-    mushrooms,
-    lavaPools: [],
-    rooms,
-    portals: resolvePortals(custom, snapPortalsToWall(portals, openCells)),
-    rough: true,
-  };
-}
-
-/** Camada 1 a partir do mapa desenhado (blocos já rasterizados em layer1-custom.json), com spawn na origem. */
-function buildLayer1FromMap(custom: Partial<LayerCustomData>): LevelLayout {
-  const openCells = new Set<string>();
-  for (const [cx, cz] of custom.openCells ?? []) {
-    if (Math.hypot(cx * GRID_CELL, cz * GRID_CELL) <= GRID_MAX_RADIUS) openCells.add(cellKey(cx, cz));
-  }
-  const rooms: Room[] = [{ ...custom.merchant!, radius: 6, feature: 'merchant', wallHeight: 3.8 }];
-  for (const r of rooms) openCellsAround(openCells, r.x, r.z, r.radius, GRID_MAX_RADIUS);
-  const portals: Portal[] = [{ ...custom.portal!, radius: PORTAL_RADIUS, targetLayer: 2 }];
-  const rocks = (custom.rocks ?? []).map((r) => ({
-    x: r.x,
-    z: r.z,
-    radius: r.radius ?? 1,
-    height: r.height ?? 1.2,
-    y: r.y,
-    yaw: r.yaw,
-    kind: r.kind,
-  }));
-  const pillars = (custom.pillars ?? []).map((p) => ({
-    x: p.x,
-    z: p.z,
-    radius: p.radius ?? 1.4,
-    height: p.height ?? 16,
-  }));
-  const mushrooms = (custom.mushrooms ?? []).map((m) => ({
-    x: m.x,
-    z: m.z,
-    scale: m.scale ?? 0.8,
-    y: m.y,
-    yaw: m.yaw,
-  }));
-  // Tronco: círculo de 0,8 m (escala 1) e 8 m de altura; a copa passa por cima do jogador.
-  const trees = (custom.trees ?? []).map((t) => ({
-    x: t.x,
-    z: t.z,
-    radius: 0.8 * (t.scale ?? 1),
-    height: 8 * (t.scale ?? 1),
-    y: t.y,
-    yaw: t.yaw,
-    kind: t.kind,
-  }));
-  return {
-    radius: GRID_MAX_RADIUS,
-    openCells,
-    rocks,
-    pillars,
-    mushrooms,
-    trees,
-    grass: (custom.grass ?? []).map((g) => ({ x: g.x, z: g.z, scale: g.scale ?? 1 })),
-    ceilingLights: (custom.ceilingLights ?? []).map((l) => ({ x: l.x, z: l.z, scale: l.scale ?? 1 })),
-    solids: propColliders(custom.props ?? []),
-    props: (custom.props ?? []).map((q) => ({
-      x: q.x,
-      z: q.z,
-      kind: q.kind ?? 'fern',
-      scale: q.scale ?? 1,
-      yaw: q.yaw ?? 0,
-      y: q.y, // altura em relação ao relevo (negativa dentro de caverna cavada)
-    })),
-    islands: (custom.islands ?? []).map((q) => ({
-      x: q.x,
-      z: q.z,
-      scale: q.scale ?? 1.5,
-      yaw: q.yaw ?? 0,
-      y: q.y ?? 4,
-    })),
-    terrain: (custom.terrain ?? []).map((t) => ({ x: t.x, z: t.z, radius: t.radius, delta: t.delta })),
-    paths: (custom.paths ?? []).map((q) => ({ x: q.x, z: q.z, scale: q.scale ?? 1, yaw: q.yaw ?? 0 })),
-    trails: (custom.trails ?? []).map((q) => ({ x: q.x, z: q.z, radius: q.radius ?? 1, kind: String(q.kind ?? '') })),
-    steps: (custom.steps ?? []).map((q) => ({ x: q.x, z: q.z, scale: q.scale ?? 1, yaw: q.yaw ?? 0 })),
-    pieces: custom.pieces ?? [],
-    pickups: mapPickups(custom),
-    creatures: mapCreatures(custom),
-    lavaPools: [],
-    rooms,
-    portals: resolvePortals(custom, snapPortalsToWall(portals, openCells)),
-    rough: true,
-  };
 }
 
 /** Itens do editor que não dependem da camada: cogumelos, árvores, grama, caminhos, ilhas e ajustes de terreno. */
@@ -810,13 +501,6 @@ function mapPickups(custom: Partial<LayerCustomData>): NonNullable<LevelLayout['
   }));
 }
 
-/** Dados do terreno da Camada 2 (gerados do modelo por scripts/bake-layer2-height.mjs). */
-export const LAYER2_TERRAIN = layer2HeightRaw as unknown as Heightmap & {
-  surface: string;
-  portalBack: { x: number; z: number; yaw: number };
-  portalNext: { x: number; z: number; yaw: number };
-};
-
 /** Tipos que uma pincelada pode gravar; '.' remove o terreno. */
 const PAINT_KINDS = 'dwgrp.';
 
@@ -839,31 +523,6 @@ export function applySurfacePaint(hm: Heightmap, strokes: SurfaceStroke[] = []):
         }
   }
   return out.join('');
-}
-
-/** Alturas finais do mapa: o chão criado sobre o vazio fica na altura da pincelada que o criou. */
-export function applyPaintHeights(hm: Heightmap, strokes: SurfaceStroke[] = []): number[] {
-  if (!hm.surface || !strokes.some((st) => st.y !== undefined)) return hm.data;
-  const data = hm.data.slice();
-  const created = new Set<number>();
-  for (const st of strokes) {
-    if (st.y === undefined || st.kind === '.' || !PAINT_KINDS.includes(st.kind)) continue;
-    const r = Math.min(st.radius, 30);
-    const i0 = Math.max(0, Math.ceil((st.x - r - hm.minX) / hm.cell));
-    const i1 = Math.min(hm.cols - 1, Math.floor((st.x + r - hm.minX) / hm.cell));
-    const j0 = Math.max(0, Math.ceil((st.z - r - hm.minZ) / hm.cell));
-    const j1 = Math.min(hm.rows - 1, Math.floor((st.z + r - hm.minZ) / hm.cell));
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
-        const k = j * hm.cols + i;
-        if (hm.surface[k] !== '.' || created.has(k)) continue;
-        if (Math.hypot(hm.minX + i * hm.cell - st.x, hm.minZ + j * hm.cell - st.z) > r) continue;
-        data[k] = Math.round(st.y * 100);
-        created.add(k);
-      }
-    }
-  }
-  return data;
 }
 
 /** Passadas da média de vizinhos em cada pincelada de Alisar. */
@@ -930,164 +589,6 @@ export function applySculpt(
     }
   }
   return data;
-}
-
-/** Camada 2: ilhas suspensas ligadas por pontes. O chão vem do mapa de alturas; o vazio bloqueia (ver movement.ts). */
-export function buildLayer2(layerId: 1 | 2 = 2): LevelLayout {
-  const island = layerId === 1;
-  const hm = island ? ISLAND_TERRAIN : LAYER2_TERRAIN;
-  const custom = getLayerCustom(layerId);
-  const extras = editorExtras(custom);
-  const surface = applySurfacePaint(hm, custom.surfacePaint);
-  const openCells = new Set<string>();
-  const maxX = hm.minX + (hm.cols - 1) * hm.cell;
-  const maxZ = hm.minZ + (hm.rows - 1) * hm.cell;
-  const reachX = Math.ceil(Math.max(Math.abs(hm.minX), Math.abs(maxX)) / GRID_CELL) + 1;
-  const reachZ = Math.ceil(Math.max(Math.abs(hm.minZ), Math.abs(maxZ)) / GRID_CELL) + 1;
-  for (let cx = -reachX; cx <= reachX; cx++) {
-    for (let cz = -reachZ; cz <= reachZ; cz++) {
-      const c = cellCenter(cx, cz);
-      if (c.x > hm.minX && c.x < maxX && c.z > hm.minZ && c.z < maxZ) openCells.add(cellKey(cx, cz));
-    }
-  }
-  const portals: Portal[] = island
-    ? [{ ...ISLAND_TERRAIN.portal, radius: PORTAL_RADIUS, targetLayer: 2 }]
-    : [
-        { ...LAYER2_TERRAIN.portalBack, radius: PORTAL_RADIUS, targetLayer: 1 },
-        { ...LAYER2_TERRAIN.portalNext, radius: PORTAL_RADIUS, targetLayer: 3 },
-      ];
-  const layout: LevelLayout = {
-    radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
-    openCells,
-    rocks: [
-      ...(island ? ISLAND_SCATTER.rocks : []),
-      ...(custom.rocks ?? []).map((r) => ({
-        x: r.x,
-        z: r.z,
-        radius: r.radius ?? 1,
-        height: r.height ?? 1.2,
-        y: r.y,
-        yaw: r.yaw,
-        kind: r.kind,
-      })),
-    ],
-    pillars: (custom.pillars ?? []).map((p) => ({
-      x: p.x,
-      z: p.z,
-      radius: p.radius ?? 1.4,
-      height: p.height ?? LAYER2_CEILING,
-    })),
-    ...extras,
-    trees: [...(island ? ISLAND_SCATTER.trees : []), ...(extras.trees ?? [])],
-    lavaPools: [],
-    rooms: [],
-    portals: resolvePortals(custom, portals),
-    heightmap: {
-      ...hm,
-      surface,
-      smooth: true,
-      ...flattenLakes(
-        { ...hm, surface },
-        applySculpt({ ...hm, surface }, applyPaintHeights(hm, custom.surfacePaint), custom.terrain, custom.sculpt),
-        custom.terrain,
-      ),
-    },
-    surfacePaint: custom.surfacePaint ?? [],
-    // Pinceladas do método antigo não têm giro: ficam de fora.
-    sculpt: custom.sculpt ?? [],
-    tunnels: (custom.tunnels ?? []).filter((t) => typeof t.yaw === 'number'),
-  };
-  return layout;
-}
-
-/** Dados do terreno da Camada 3 (gerados do modelo por scripts/bake-height). */
-/** Largura (m) da muralha que fecha a borda do mapa da Camada 3 e a altura (m) dela acima do ponto de nascimento. */
-export const LAYER3_RIM_WIDTH = 0; // 0 = sem muralha (era 8 m)
-const LAYER3_RIM_HEIGHT = 60;
-
-/**
- * Fecha a borda do modelo: onde o relevo original tinha buracos e vãos junto das bordas, sobe um paredão
- * (íngreme demais para andar, ver MAX_WALK_SLOPE). Roda uma vez, igual no servidor e no cliente.
- */
-function closeLayer3Rim<T extends Heightmap>(hm: T): T {
-  for (let j = 0; j < hm.rows; j++) {
-    for (let i = 0; i < hm.cols; i++) {
-      const d = Math.min(i, hm.cols - 1 - i, j, hm.rows - 1 - j) * hm.cell;
-      if (d < LAYER3_RIM_WIDTH) hm.data[j * hm.cols + i] = Math.max(hm.data[j * hm.cols + i], LAYER3_RIM_HEIGHT * 100);
-    }
-  }
-  return hm;
-}
-
-export const LAYER3_TERRAIN = closeLayer3Rim(
-  layer3HeightRaw as unknown as Heightmap & { portal: { x: number; z: number; yaw: number } },
-);
-
-/** Peças da cidadela (torres) no ponto mais alto do mapa de alturas: o visual e a colisão usam esta mesma lista. */
-export const LAYER3_CITADEL = (() => {
-  const hm = LAYER3_TERRAIN;
-  let peak = { i: 0, j: 0, h: -Infinity };
-  const skip = Math.ceil(LAYER3_RIM_WIDTH / hm.cell) + 1; // fora da muralha da borda
-  for (let j = skip; j < hm.rows - skip; j++)
-    for (let i = skip; i < hm.cols - skip; i++)
-      if (hm.data[j * hm.cols + i] > peak.h) peak = { i, j, h: hm.data[j * hm.cols + i] };
-  const x = hm.minX + peak.i * hm.cell;
-  const z = hm.minZ + peak.j * hm.cell;
-  const towers = Array.from({ length: 4 }, (_, k) => {
-    const a = Math.PI / 4 + (k * Math.PI) / 2;
-    return { x: x + Math.sin(a) * 5.4, z: z + Math.cos(a) * 5.4, radius: 1.3, height: 9 };
-  });
-  return { x, z, keep: { x, z, radius: 3.2, height: 14 }, towers };
-})();
-
-/** Camada 3: cânion com cidadela. O chão vem do mapa de alturas; paredes íngremes bloqueiam (ver movement.ts). */
-export function buildLayer3(): LevelLayout {
-  const hm = LAYER3_TERRAIN;
-  const custom = getLayerCustom(3);
-  const openCells = new Set<string>();
-  const margin = 3; // mantém os blocos abertos longe da borda do modelo
-  const maxX = hm.minX + (hm.cols - 1) * hm.cell;
-  const maxZ = hm.minZ + (hm.rows - 1) * hm.cell;
-  const reachX = Math.ceil(Math.max(Math.abs(hm.minX), Math.abs(maxX)) / GRID_CELL) + 1;
-  const reachZ = Math.ceil(Math.max(Math.abs(hm.minZ), Math.abs(maxZ)) / GRID_CELL) + 1;
-  for (let cx = -reachX; cx <= reachX; cx++) {
-    for (let cz = -reachZ; cz <= reachZ; cz++) {
-      const c = cellCenter(cx, cz);
-      if (c.x > hm.minX + margin && c.x < maxX - margin && c.z > hm.minZ + margin && c.z < maxZ - margin)
-        openCells.add(cellKey(cx, cz));
-    }
-  }
-  const portals: Portal[] = [
-    { x: hm.portal.x, z: hm.portal.z, radius: PORTAL_RADIUS, targetLayer: 2, yaw: hm.portal.yaw },
-  ];
-  return {
-    radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
-    openCells,
-    rocks: (custom.rocks ?? []).map((r) => ({
-      x: r.x,
-      z: r.z,
-      radius: r.radius ?? 1,
-      height: r.height ?? 1.2,
-      y: r.y,
-      yaw: r.yaw,
-      kind: r.kind,
-    })),
-    pillars: [
-      LAYER3_CITADEL.keep,
-      ...LAYER3_CITADEL.towers,
-      ...(custom.pillars ?? []).map((p) => ({
-        x: p.x,
-        z: p.z,
-        radius: p.radius ?? 1.4,
-        height: p.height ?? LAYER3_CEILING,
-      })),
-    ],
-    ...editorExtras(custom),
-    lavaPools: [],
-    rooms: [],
-    portals: resolvePortals(custom, portals),
-    heightmap: hm,
-  };
 }
 
 /**
@@ -1358,7 +859,6 @@ export function layer1Water(
     water: undefined,
     sea: undefined,
     shore: undefined,
-    smooth: undefined,
   };
   box.surface = applySurfacePaint({ ...box, surface: ground.join('') }, water);
   // A água pintada não vira lago calculado: é nascente da simulação (waterSim.ts), que corre por este chão (com os
@@ -1501,9 +1001,8 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
     layer1OpenCells = { key: openKey, cells: new RectCellSet(cx0, cx1, cz0, cz1) };
   }
   const openCells = layer1OpenCells.cells;
-  const portals: Portal[] = [
-    { x: hm.portal.x, z: hm.portal.z, radius: PORTAL_RADIUS, targetLayer: 2, yaw: hm.portal.yaw },
-  ];
+  // Sem portal de fábrica: hoje só existe a Camada 1. Os portais do editor (custom.portals) valem se o destino existir.
+  const portals: Portal[] = [];
   return {
     radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
     openCells,
@@ -1520,7 +1019,7 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
       x: p.x,
       z: p.z,
       radius: p.radius ?? 1.4,
-      height: p.height ?? LAYER2_CEILING,
+      height: p.height ?? LAYER_CEILING,
     })),
     ...editorExtras(custom),
     // Nascentes com a caverna do riacho: o modelo e a colisão da rocha do fundo.
@@ -1547,7 +1046,8 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   };
 }
 
+/** Só existe a Camada 1 (as antigas 2 e 3 saíram); `layerId` fica para a camada subterrânea que vem aí. */
 export function buildLayout(layerId: number, opts: BuildLayoutOptions = {}): LevelLayout {
-  if (layerId === 3) return buildLayer3();
-  return layerId === 1 ? buildLayer1(opts) : buildLayer2(2);
+  void layerId;
+  return buildLayer1(opts);
 }

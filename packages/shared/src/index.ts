@@ -15,7 +15,6 @@ export * from './pickups.ts';
 export * from './items.ts';
 export * from './party.ts';
 export * from './props.ts';
-export * from './island.ts';
 export * from './meshy-catalog.ts';
 export * from './stonework.ts';
 export * from './trailRoad.ts';

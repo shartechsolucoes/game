@@ -18,7 +18,7 @@ import {
   CREATURE_LAYERS,
   ENERGY_REGEN_PER_SEC,
   HIT_SPHERE_RADIUS,
-  layerCeiling,
+  LAYER_CEILING,
   TONIC_COOLDOWN_MS,
   TONIC_ENERGY,
   THROW_BLAST_RADIUS,
@@ -40,6 +40,7 @@ import {
   LAG_COMPENSATION_MAX_MS,
   MAIN_QUEST,
   QUEST_ORDER,
+  existingLayer,
   QUESTS,
   buildQuestState,
   buildXpState,
@@ -232,7 +233,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   }
 
   onCreate(options: Partial<JoinOptions>) {
-    const layerId = clampLayer(options.layerId);
+    const layerId = existingLayer(options.layerId);
     this.state.layerId = layerId;
     // Sala nova com edições ainda sem relevo calculado: abre com o de antes e a thread entrega o novo.
     this.level = buildLayout(layerId, { deferRelief: true });
@@ -333,6 +334,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
 
   /** Só entra quem tem token de conta válido (convidados só com ALLOW_GUESTS=1, para testes). */
   onAuth(_client: Client, options: Partial<JoinOptions>): { name: string } {
+    // Camada removida (aba antiga pedindo a 2 ou a 3): sem isto, abria outra sala da Camada 1, separada das demais.
+    if (existingLayer(options?.layerId) !== Number(options?.layerId)) throw new Error('Essa camada não existe mais.');
     const name = verifyToken(options?.token);
     if (name) return { name };
     if (process.env.ALLOW_GUESTS === '1') return { name: sanitizeName(options?.name, this.clients.length) };
@@ -990,7 +993,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   /** Move as pedras em voo (em 4 subpassos, para não atravessar nada) e resolve as batidas. */
   private updateProjectiles(dt: number, now: number) {
     if (this.projectiles.length === 0) return;
-    const ceiling = layerCeiling(this.state.layerId);
+    const ceiling = LAYER_CEILING;
     const alive: Projectile[] = [];
     for (const p of this.projectiles) {
       let hit: { id: string; creature: boolean } | null = null;
@@ -1344,11 +1347,6 @@ const KICKED_CODE = 4000;
 /** Verdadeiro se o corpo do jogador (pés em `y`) está dentro da rocha: confere joelho, cintura e cabeça. */
 function bodyInRock(level: LevelLayout, x: number, y: number, z: number): boolean {
   return [0.3, PLAYER_HEIGHT / 2, PLAYER_HEIGHT - 0.2].some((h) => pointSolid(level, x, y + h, z));
-}
-
-function clampLayer(v: unknown): number {
-  const n = Math.floor(Number(v));
-  return n >= 1 && n <= 5 ? n : 1;
 }
 
 function sanitizeName(v: unknown, index: number): string {

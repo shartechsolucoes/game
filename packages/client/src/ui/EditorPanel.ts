@@ -254,7 +254,7 @@ const ITEMS_TODOS: MenuItem[] = [
   {
     tool: 'pieceBridge',
     image: '/assets/icons/prop-ponte-madeira.png',
-    label: 'Ponte de madeira',
+    label: 'Ponte de madeira (peça)',
     key: '',
     category: 'build',
     icon: `<path d="M4 50 L14 36 H50 L60 50 Z" fill="#8f8c88" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 36 V52 H22 Q22 42 32 42 Q42 42 42 52 H50 V36 Z" fill="#a8a29a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 30 H50 M14 26 V36 M26 26 V36 M38 26 V36 M50 26 V36" stroke="#7a5230" stroke-width="3"/>`,
@@ -316,9 +316,9 @@ const ITEMS_TODOS: MenuItem[] = [
     icon: `<path d="M6 54 L14 18 L32 8 L52 16 L58 54 Z" fill="#7d7b80" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M20 54 V38 Q32 18 44 38 V54 Z" fill="#14121a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 18 L24 26 M52 16 L44 28" stroke="#4a4950" stroke-width="2"/>`,
   },
   {
-    // Ponte de pedra em arco: clique na ponta A, na ponta B, ajuste no painel e grave (Camada 1).
+    // Ponte de pedra em arco, de madeira ou suspensa: clique na ponta A, na ponta B, ajuste no painel e grave (Camada 1).
     tool: 'bridge',
-    label: 'Ponte de pedra',
+    label: 'Ponte',
     key: '',
     paint: true,
     category: 'terrain',

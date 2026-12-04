@@ -17,8 +17,6 @@ import { PLAYER_HEIGHT, WATER_GAP_MIN } from './constants.ts';
 /** Degrau que o jogador sobe sem contar como parede (igual a STEP_HEIGHT em movement.ts). */
 const DUG_STEP = 0.6;
 
-/** Altura máxima das colinas (m). Inclinação máxima ~25%, dá para andar e correr sem escorregar. */
-export const TERRAIN_MAX_HEIGHT = 1.4;
 
 /** Ruído suave determinístico (soma de senos em várias escalas), valores em aproximadamente [-1, 1]. */
 export function reliefNoise(x: number, z: number, seed = 0): number {
@@ -53,24 +51,20 @@ export function groundHeight(level: LevelLayout, x: number, z: number): number {
     if (base && inVoxelRegion(level, x, z)) return heightmapAt(level.heightmap, x, z, base);
     return heightmapAt(level.heightmap, x, z) + bumpSum(level, x, z) - riverBedDepth(level, x, z);
   }
-  if (!level.rough) return bumps(level, x, z);
-  // Mais frequência que o ruído base: colinas de ~20 a 30 m, com ondulações menores por cima.
-  const n = reliefNoise(x * 2.2, z * 2.2, 5) * 0.8 + reliefNoise(x * 6, z * 6, 6) * 0.2;
-  let h = TERRAIN_MAX_HEIGHT * Math.max(0, 0.5 + n * 0.9);
-  // Zonas planas: spawn na origem, portais e salas.
-  let flat = smooth((Math.hypot(x, z) - 6) / 8);
-  for (const p of level.portals) flat = Math.min(flat, smooth((Math.hypot(x - p.x, z - p.z) - 5) / 8));
-  for (const r of level.rooms) flat = Math.min(flat, smooth((Math.hypot(x - r.x, z - r.z) - r.radius) / 8));
-  h *= flat;
-  // Ajustes feitos no editor: morros e depressões suaves por cima do relevo (valem também nas zonas planas).
-  return Math.max(-0.9, h + bumpSum(level, x, z));
+  // Sem mapa de alturas (páginas de teste): chão plano em 0, com os morros do editor por cima.
+  return bumps(level, x, z);
 }
 
 /**
  * Altura do mapa de alturas em (x,z). Cada célula são dois triângulos planos (diagonal entre os cantos (1,0) e (0,1)),
  * a mesma superfície que o visual low poly desenha. Fora da grade vale o valor da borda.
  */
-function heightmapAt(hm: NonNullable<LevelLayout['heightmap']>, x: number, z: number, data = hm.data): number {
+function heightmapAt(
+  hm: NonNullable<LevelLayout['heightmap']>,
+  x: number,
+  z: number,
+  data: ArrayLike<number> = hm.data,
+): number {
   const fx = Math.min(hm.cols - 1, Math.max(0, (x - hm.minX) / hm.cell));
   const fz = Math.min(hm.rows - 1, Math.max(0, (z - hm.minZ) / hm.cell));
   const i = Math.min(hm.cols - 2, Math.floor(fx));
@@ -78,7 +72,6 @@ function heightmapAt(hm: NonNullable<LevelLayout['heightmap']>, x: number, z: nu
   const tx = fx - i;
   const tz = fz - j;
   const at = (ii: number, jj: number) => data[jj * hm.cols + ii];
-  if (hm.smooth) return smoothHeightAt(hm, i, j, tx, tz) / 100;
   const h00 = at(i, j);
   const h11 = at(i + 1, j + 1);
   const h10 = at(i + 1, j);
@@ -88,54 +81,15 @@ function heightmapAt(hm: NonNullable<LevelLayout['heightmap']>, x: number, z: nu
   return h / 100;
 }
 
-/** Curva de Catmull-Rom entre p1 e p2 (t em 0..1), passando pelos pontos. */
-function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
-  return (
-    0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
-  );
-}
-
 /**
- * Altura suave (cm) dentro da célula (i,j), por interpolação bicúbica entre os pontos da grade (Catmull-Rom):
- * passa por todos os pontos, então o relevo não muda nos cantos, só deixa de ser facetado entre eles.
- * Vizinhos vazios (fora da ilha) não puxam o chão: repetem o ponto da borda. O resultado nunca passa dos
- * quatro cantos da célula, para a curva não criar morrinhos nem afundar lagos planos.
+ * Base do teto de rocha (m) em (x,z), nos mapas com teto (camada subterrânea, `heightmap.ceilingData`): os mesmos dois
+ * triângulos por célula do chão. Infinity sem teto: mapa sem o campo, ou algum canto do triângulo é céu aberto (NaN).
  */
-function smoothHeightAt(
-  hm: NonNullable<LevelLayout['heightmap']>,
-  i: number,
-  j: number,
-  tx: number,
-  tz: number,
-): number {
-  const { cols, rows, data, surface } = hm;
-  const kAt = (ii: number, jj: number) =>
-    Math.min(rows - 1, Math.max(0, jj)) * cols + Math.min(cols - 1, Math.max(0, ii));
-  // Altura do ponto (ii,jj); se for vazio, usa `fallback` (o ponto vizinho de dentro da célula).
-  const val = (ii: number, jj: number, fallback: number) => {
-    const k = kAt(ii, jj);
-    return surface && surface[k] === '.' ? fallback : data[k];
-  };
-  const row = (jj: number) => {
-    const p1 = data[kAt(i, jj)];
-    const p2 = data[kAt(i + 1, jj)];
-    return catmullRom(val(i - 1, jj, p1), p1, p2, val(i + 2, jj, p2), tx);
-  };
-  // Cada linha (z = j-1..j+2) é interpolada em x; depois as quatro entram na curva em z.
-  const c1 = row(j);
-  const c2 = row(j + 1);
-  const c0 =
-    j - 1 >= 0 && !(surface && surface[kAt(i, j - 1)] === '.' && surface[kAt(i + 1, j - 1)] === '.') ? row(j - 1) : c1;
-  const c3 =
-    j + 2 < rows && !(surface && surface[kAt(i, j + 2)] === '.' && surface[kAt(i + 1, j + 2)] === '.')
-      ? row(j + 2)
-      : c2;
-  const v = catmullRom(c0, c1, c2, c3, tz);
-  const a = data[kAt(i, j)];
-  const b = data[kAt(i + 1, j)];
-  const c = data[kAt(i, j + 1)];
-  const d = data[kAt(i + 1, j + 1)];
-  return Math.min(Math.max(a, b, c, d), Math.max(Math.min(a, b, c, d), v));
+export function ceilingHeight(level: LevelLayout, x: number, z: number): number {
+  const hm = level.heightmap;
+  if (!hm?.ceilingData) return Infinity;
+  const c = heightmapAt(hm, x, z, hm.ceilingData);
+  return Number.isNaN(c) ? Infinity : c;
 }
 
 /** Água parada do mar e dos vales cheios (ver seaWater), calculada uma vez por relevo. */
@@ -563,14 +517,15 @@ export function valleyBeach(hm: SeaGrid, sea: SeaInfo): Map<number, number> {
 const DRY_ROCK_MARGIN = 0.1;
 
 /**
- * Verdadeiro se o jogador não pode entrar em (x,z): algum canto da célula é vazio ou chão bloqueado, ou está fora da grade.
+ * Verdadeiro se o jogador não pode entrar em (x,z) por causa do mar: algum canto da célula é mar fundo, ou está fora da
+ * grade num mapa com mar.
  * Com `feetY` (altura dos pés de quem anda), a rocha criada no editor conta como chão: ponte ou caminho de rocha por cima
  * do mar fundo se anda. Sem isso o mar embaixo virava parede invisível em cima da rocha criada.
  */
 export function isBlockedGround(level: LevelLayout, x: number, z: number, feetY?: number): boolean {
   const hm = level.heightmap;
-  // Sem superfície nem mar, o terreno não bloqueia (as encostas íngremes já são paredes, ver movement.ts).
-  if (!hm || (!hm.surface && level.seaLevel === undefined)) return false;
+  // Sem mar, o terreno não bloqueia (encostas íngremes e o teto de rocha já são paredes, ver movement.ts).
+  if (!hm || level.seaLevel === undefined) return false;
   const i = Math.floor((x - hm.minX) / hm.cell);
   const j = Math.floor((z - hm.minZ) / hm.cell);
   if (i < 0 || j < 0 || i >= hm.cols - 1 || j >= hm.rows - 1) return true;
@@ -584,12 +539,10 @@ export function isBlockedGround(level: LevelLayout, x: number, z: number, feetY?
     const floor = walkFloor(level, x, z, feetY);
     let water = -Infinity;
     for (const k of corners) if (!Number.isNaN(sea[k])) water = Math.max(water, sea[k]);
-    if (floor > groundHeight(level, x, z) + 0.05 && floor >= water + DRY_ROCK_MARGIN)
-      return !!hm.surface && corners.some((k) => hm.surface!.charCodeAt(k) < 97);
+    if (floor > groundHeight(level, x, z) + 0.05 && floor >= water + DRY_ROCK_MARGIN) return false;
   }
   const inland = sea ? inlandWaterOf(level) : null;
   for (const k of corners) {
-    if (hm.surface && hm.surface.charCodeAt(k) < 97) return true; // '.' e maiúsculas vêm antes de 'a'
     // Lago de vale: no fundo o jogador boia (ver standingHeight em movement.ts), então não é parede.
     if (inland?.[k] === 1) continue;
     // Água que entrou por um canal cavado: também se nada nela (o fundo é o do corte).
@@ -800,6 +753,11 @@ export interface EditShape {
    * não mudar o que já foi salvo.
    */
   support?: boolean;
+  /**
+   * Caixa (kind 'box', ponte de madeira): planta retangular ao longo de (ax, az), meio comprimento `hl` e meia largura
+   * `hw`, sem contorno irregular. O topo é o plano (y, sx, sz) e a rocha desce `thick` abaixo dele.
+   */
+  box?: { ax: number; az: number; hl: number; hw: number; thick: number };
 }
 
 /** Quanto a forma passa do raio nominal no máximo (contorno irregular): use para caixas e limites. */
@@ -851,6 +809,26 @@ export function editShapes(level: Pick<LevelLayout, 'dug'>): EditShape[] {
         });
         break;
       }
+      case 'box': {
+        // Tábua da ponte de madeira (stonework.ts): `radius` é a meia largura, `length` o meio comprimento ao longo de
+        // `yaw`, `delta` a subida por metro nesse sentido, `y` o topo no centro e `height` a espessura.
+        const hl = Math.min(20, Math.max(0.05, d.length ?? r));
+        const hw = r;
+        const thick = Math.min(60, Math.max(0.05, d.height ?? 0.5));
+        const slope = Math.min(1.5, Math.max(-1.5, d.delta ?? 0));
+        const ax = Math.sin(d.yaw ?? 0);
+        const az = Math.cos(d.yaw ?? 0);
+        out.push({
+          ...base,
+          op: 'add',
+          radius: Math.hypot(hl, hw),
+          cap: 0,
+          sx: slope * ax,
+          sz: slope * az,
+          box: { ax, az, hl, hw, thick },
+        });
+        break;
+      }
       case 'smooth': {
         const slope = Math.min(1.5, Math.max(0, d.delta ?? 0));
         const yaw = d.yaw ?? 0;
@@ -896,15 +874,24 @@ function planeAt(s: EditShape, x: number, z: number): number {
 function shapeHalf(s: EditShape, x: number, z: number): number {
   const R = s.radius * DIG_EXTENT;
   if (Math.abs(x - s.x) > R || Math.abs(z - s.z) > R) return 0;
+  if (s.box) return boxInside(s.box, x - s.x, z - s.z) <= 0 ? s.box.thick / 2 : 0;
   const rr = digRadiusAt(s, x, z);
   const d2 = rr * rr - (x - s.x) ** 2 - (z - s.z) ** 2;
   return d2 > 0 ? Math.sqrt(d2) * s.v : 0;
+}
+
+/** Distância (m) de (dx, dz) até a beira da planta da caixa: negativa dentro. */
+function boxInside(b: NonNullable<EditShape['box']>, dx: number, dz: number): number {
+  const along = dx * b.ax + dz * b.az;
+  const across = dz * b.ax - dx * b.az;
+  return Math.max(Math.abs(along) - b.hl, Math.abs(across) - b.hw);
 }
 
 /** Faixa de altura que o volume pode alcançar (para as caixas do terreno de voxels). */
 export function shapeBounds(s: EditShape): { minY: number; maxY: number } {
   const R = s.radius * DIG_EXTENT;
   const tilt = (Math.abs(s.sx) + Math.abs(s.sz)) * R;
+  if (s.box) return { minY: s.y - tilt - s.box.thick, maxY: s.y + tilt };
   return { minY: s.y - tilt - R * s.v, maxY: s.y + tilt + R * s.v };
 }
 
@@ -931,6 +918,11 @@ export function editField(
   /** Aplainar novo (`support`): se a metade de baixo enche nesta coluna (ver levelFills). */
   fill = true,
 ): number {
+  if (s.box) {
+    const top = planeAt(s, x, z);
+    const d = Math.max(boxInside(s.box, x - s.x, z - s.z), y - top, top - s.box.thick - y);
+    return Math.max(f, -d);
+  }
   const dxz2 = (x - s.x) ** 2 + (z - s.z) ** 2;
   const k = Math.min(1, s.v);
   if (s.op === 'flat') {
@@ -980,13 +972,32 @@ function unionSpan(spans: Span[], lo: number, hi: number): Span[] {
   return out.sort((a, b) => a.lo - b.lo);
 }
 
-/** Faixas de rocha [lo, hi] na coluna (x,z) com relevo `g`, depois das operações na ordem. */
-export function editSpans(shapes: EditShape[], x: number, z: number, g: number): Span[] {
-  let spans: Span[] = [{ lo: -1e4, hi: g }];
+/** Altura (m) que conta como "sem fim" nas faixas de rocha: abaixo do fundo e acima do teto. */
+const SPAN_END = 1e4;
+
+/**
+ * Faixas de rocha da coluna antes das edições: o chão `g` e, com teto (`c` finito, ver ceilingHeight), a rocha de
+ * cima a partir dele. Teto no chão ou abaixo dele é a coluna toda de rocha (parede da caverna).
+ */
+function baseSpans(g: number, c: number): Span[] {
+  if (c === Infinity) return [{ lo: -SPAN_END, hi: g }];
+  if (c <= g) return [{ lo: -SPAN_END, hi: SPAN_END }];
+  return [
+    { lo: -SPAN_END, hi: g },
+    { lo: c, hi: SPAN_END },
+  ];
+}
+
+/** Faixas de rocha [lo, hi] na coluna (x,z) com relevo `g` (e teto `c`), depois das operações na ordem. */
+export function editSpans(shapes: EditShape[], x: number, z: number, g: number, c = Infinity): Span[] {
+  let spans: Span[] = baseSpans(g, c);
   for (const s of shapes) {
     const h = shapeHalf(s, x, z);
     if (h <= 0) continue;
-    if (s.op === 'cut') {
+    if (s.box) {
+      const top = planeAt(s, x, z);
+      spans = unionSpan(spans, top - s.box.thick, top);
+    } else if (s.op === 'cut') {
       const lo = Math.max(s.y - h, s.y - s.cap * s.radius);
       const hi = s.y + h;
       if (hi > lo) spans = subtractSpan(spans, lo, hi);
@@ -1061,7 +1072,8 @@ export function shownWaterLevel(level: number, ceil: number, roof: number): numb
  */
 export function volumeField(level: LevelLayout, x: number, y: number, z: number): number {
   const g = groundHeight(level, x, z);
-  let f = g - y;
+  // Com teto (camada subterrânea), também é rocha acima da base dele.
+  let f = Math.max(g - y, y - ceilingHeight(level, x, z));
   const shapes = shapesOf(level);
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
@@ -1072,15 +1084,19 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
   return f;
 }
 
-/** Verdadeiro se alguma operação de volume alcança a coluna (x,z). */
+/**
+ * Verdadeiro se a coluna (x,z) tem mais que o chão simples: alguma operação de volume a alcança, ou há teto de rocha
+ * (camada subterrânea). Nessas colunas a física lê as faixas de rocha (solidSpans) em vez de só groundHeight.
+ */
 function touchesColumn(level: LevelLayout, x: number, z: number): boolean {
+  if (ceilingHeight(level, x, z) < Infinity) return true;
   for (const s of shapesOf(level)) if (shapeHalf(s, x, z) > 0) return true;
   return false;
 }
 
 /** Faixas de rocha [lo, hi] da coluna (x,z), em ordem de altura: o relevo com as edições de volume. */
 export function solidSpans(level: LevelLayout, x: number, z: number): Span[] {
-  return editSpans(shapesOf(level), x, z, groundHeight(level, x, z));
+  return editSpans(shapesOf(level), x, z, groundHeight(level, x, z), ceilingHeight(level, x, z));
 }
 
 /** Vãos verticais [lo, hi] que os cortes abrem na coluna (x,z). */
@@ -1162,8 +1178,8 @@ export function bodyBlocked(
   feetY: number,
   height = PLAYER_HEIGHT,
 ): boolean {
-  if (shapesOf(level).length) {
-    // Só conta onde há edição de volume na origem ou no destino: no resto vale o relevo normal.
+  if (shapesOf(level).length || level.heightmap?.ceilingData) {
+    // Só conta onde há edição de volume (ou teto) na origem ou no destino: no resto vale o relevo normal.
     const near = touchesColumn(level, toX, toZ) || touchesColumn(level, fromX, fromZ);
     if (near && sphereBodyBlocked(level, toX, toZ, feetY + DUG_STEP + 0.05, feetY + height - 0.05)) return true;
   }

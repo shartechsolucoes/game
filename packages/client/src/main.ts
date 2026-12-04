@@ -7,6 +7,7 @@ import {
   MERCHANT_INTERACT_RADIUS,
   PICKUP_INTERACT_RADIUS,
   setLayerCustom,
+  existingLayer,
   isPlayerClass,
   type PlayerClass,
   PLAYER_HEIGHT,
@@ -22,10 +23,10 @@ import { SpellEffects } from './game/Spells.ts';
 import { Toolbar } from './ui/Toolbar.ts';
 import { InventoryPanel, type InventoryTab } from './ui/InventoryPanel.ts';
 import { buildLevel1, drawnFloorAt } from './game/Level1.ts';
-import { buildLevel2 } from './game/Level2.ts';
 import { WaterEffects } from './game/WaterEffects.ts';
+import { Footprints } from './game/Footprints.ts';
+import { BiomeParticles } from './game/BiomeParticles.ts';
 import { SimWaterView } from './game/SimWater.ts';
-import { buildLevel3 } from './game/Level3.ts';
 import { refreshTrails } from './game/Trails.ts';
 import { PlayerController, SIM_STEP } from './game/PlayerController.ts';
 import { setGrassBenders } from './game/Grass.ts';
@@ -44,8 +45,6 @@ import { GraphicsApplier, loadSettings, sanitizeSettings, saveSettings, type Gam
 
 const LAYER_LABELS: Record<number, string> = {
   1: 'Camada 1 · Ilha Esmeralda',
-  2: 'Camada 2 · Ilhas Suspensas',
-  3: 'Camada 3 · Cidadela do Cânion Carmesim',
 };
 
 interface PendingJoin {
@@ -168,7 +167,7 @@ const transitionOverlay = document.getElementById('transition-overlay') as HTMLD
 
 // Veio de um portal: troca de camada automaticamente, sem passar pela tela de entrada.
 const pendingJoin = readPendingJoin();
-const initialLayerId = pendingJoin?.layerId === 3 ? 3 : pendingJoin?.layerId === 2 ? 2 : 1;
+const initialLayerId = existingLayer(pendingJoin?.layerId);
 
 // O mapa da Camada 1 mora no banco: busca antes de montar a cena (sem resposta, fica o JSON embutido).
 try {
@@ -182,16 +181,18 @@ try {
 const { engine, scene, camera, backend } = await createGame(canvas);
 console.info(`Gráficos: ${backend}`);
 if (import.meta.env.DEV) (window as unknown as { __scene: unknown }).__scene = scene;
-const level =
-  initialLayerId === 3 ? buildLevel3(scene) : initialLayerId === 1 ? buildLevel1(scene) : buildLevel2(scene, 2);
+const level = buildLevel1(scene);
 if (import.meta.env.DEV) (window as unknown as { __level: unknown }).__level = level;
 // Trilhas de terra do editor (só visual).
 refreshTrails(scene, level);
-// Anéis e respingos onde há água: lagos e rios das Camadas 1 e 2, e o mar e os vales cheios da Camada 1.
-const waterEffects = initialLayerId !== 3 ? new WaterEffects(scene, level) : null;
+// Anéis e respingos onde há água: rios e lagos simulados, o mar e os vales cheios da Camada 1.
+const waterEffects = initialLayerId === 1 ? new WaterEffects(scene, level) : null;
 // Camada 1: nascentes, rios e lagos simulados no servidor (shared/waterSim.ts), desenhados em volta da câmera.
 const simWater = initialLayerId === 1 ? new SimWaterView(scene, level, camera) : null;
 const selfWaterKey = {};
+// Camada 1: pegadas que somem aos poucos na areia e na neve, e neve e areia soprando no ar desses biomas.
+const footprints = initialLayerId === 1 ? new Footprints(scene, level, drawnFloorAt) : null;
+const biomeParticles = initialLayerId === 1 ? new BiomeParticles(scene) : null;
 const hud = new Hud(level, initialLayerId);
 // Clique no mapa inteiro (M) teletransporta, só para administradores (o servidor confere de novo).
 hud.onMapPick = (x, z) => {
@@ -398,6 +399,13 @@ engine.runRenderLoop(() => {
       for (const p of remotes.positions()) waterEffects.track(p, p.x, p.y - PLAYER_HEIGHT / 2, p.z, dt);
       waterEffects.update(dt);
     }
+    if (footprints) {
+      if (selfAlive) footprints.track(selfWaterKey, pos.x, pos.y, pos.z, selfState?.playerClass);
+      for (const { pos: p, playerClass } of remotes.walkers())
+        footprints.track(p, p.x, p.y - PLAYER_HEIGHT / 2, p.z, playerClass);
+      footprints.update(dt);
+    }
+    biomeParticles?.update(dt, pos.x, pos.y, pos.z);
     if (merchantChamber) {
       nearMerchant = Math.hypot(pos.x - merchantChamber.x, pos.z - merchantChamber.z) <= MERCHANT_INTERACT_RADIUS;
     }
@@ -413,6 +421,7 @@ engine.runRenderLoop(() => {
     idleAngle += dt * 0.05;
     camera.position.set(0, 2.2, 0);
     camera.rotation.set(0.05, idleAngle, 0);
+    biomeParticles?.update(dt, 0, 0.6, 0);
   }
 
   scene.render();
@@ -847,7 +856,8 @@ async function reconnect(name: string, playerClass: PlayerClass, layerId: number
 // Veio de um portal (ou recarregou na camada certa): entra direto se a sessão ainda vale; senão pede o login.
 if (pendingJoin && accountName) {
   joinScreen.hidden = true;
-  void enterLayer(accountName, pendingJoin.playerClass, pendingJoin.layerId, undefined, pendingJoin.fromLayer);
+  // initialLayerId, não pendingJoin.layerId: uma camada que não existe mais (ex.: 2) abriria outra sala da Camada 1.
+  void enterLayer(accountName, pendingJoin.playerClass, initialLayerId, undefined, pendingJoin.fromLayer);
 }
 
 form.addEventListener('submit', (e) => {
@@ -899,7 +909,7 @@ async function fetchLastLayer(): Promise<number> {
   try {
     const res = await fetch(`${serverUrl()}/api/last-position`, { headers: authHeaders() });
     const saved = (await res.json()) as { layerId?: number } | null;
-    return saved?.layerId === 3 ? 3 : saved?.layerId === 2 ? 2 : 1;
+    return existingLayer(saved?.layerId);
   } catch {
     return 1;
   }

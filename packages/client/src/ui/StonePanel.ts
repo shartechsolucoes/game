@@ -2,8 +2,21 @@
 // conferência da travessia e os botões Gravar / Cancelar. Com o mouse preso, segure Alt para clicar; Enter grava e
 // Backspace cancela.
 import type { StoneView } from '../game/StoneTools.ts';
-import type { BridgeOptions, StairsOptions } from '@ambar/shared';
-import { STONE_HALF_WIDTH_MAX, STONE_HALF_WIDTH_MIN, STONE_RISE_MAX, STONE_RISE_MIN } from '@ambar/shared';
+import type { BridgeMaterial, BridgeOptions, StairsOptions } from '@ambar/shared';
+import {
+  STONE_HALF_WIDTH_MAX,
+  STONE_HALF_WIDTH_MIN,
+  STONE_RISE_MAX,
+  STONE_RISE_MIN,
+  WOOD_HUMP_MAX,
+} from '@ambar/shared';
+
+const MATERIAL_LABELS: Record<BridgeMaterial, string> = { stone: 'Pedra', wood: 'Madeira', rope: 'Suspensa' };
+const BRIDGE_TITLES: Record<BridgeMaterial, string> = {
+  stone: 'Ponte de pedra',
+  wood: 'Ponte de madeira',
+  rope: 'Ponte suspensa',
+};
 
 type Patch = Partial<BridgeOptions & StairsOptions>;
 
@@ -22,6 +35,9 @@ const CSS = `
 .stone-panel .stone-buttons { display: flex; gap: 8px; }
 .stone-panel .stone-buttons button { flex: 1; padding: 6px 8px; cursor: pointer; }
 .stone-panel .stone-keys { opacity: .6; font-size: 11px; }
+.stone-panel .stone-material { display: flex; gap: 4px; }
+.stone-panel .stone-material button { flex: 1; padding: 4px 6px; cursor: pointer; }
+.stone-panel .stone-material button.on { outline: 2px solid #f0c36a; }
 `;
 
 export class StonePanel {
@@ -54,17 +70,41 @@ export class StonePanel {
     const o = bridge ? view.bridge : view.stairs;
     const parts: HTMLElement[] = [];
     const title = document.createElement('h3');
-    title.textContent = bridge ? 'Ponte de pedra' : 'Escada de pedra';
+    const material = view.bridge.material;
+    title.textContent = bridge ? BRIDGE_TITLES[material] : 'Escada de pedra';
     parts.push(title);
+    if (bridge) {
+      const row = document.createElement('div');
+      row.className = 'stone-material';
+      for (const m of Object.keys(MATERIAL_LABELS) as BridgeMaterial[]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = MATERIAL_LABELS[m];
+        btn.className = m === material ? 'on' : '';
+        btn.addEventListener('click', () => this.onChange({ material: m }));
+        row.append(btn);
+      }
+      parts.push(row);
+    }
     parts.push(
       this.range('Largura', o.halfWidth * 2, STONE_HALF_WIDTH_MIN * 2, STONE_HALF_WIDTH_MAX * 2, 0.2, 'm', (v) => ({
         halfWidth: v / 2,
       })),
     );
     if (bridge) {
-      parts.push(this.range('Altura do arco', view.bridge.hump, 0, 8, 0.5, 'm', (v) => ({ hump: v })));
-      parts.push(this.check('Pilares até o fundo', view.bridge.pillars, (v) => ({ pillars: v })));
-      parts.push(this.check('Mureta nas beiras', view.bridge.parapet, (v) => ({ parapet: v })));
+      if (material !== 'rope')
+        parts.push(
+          this.range('Altura do arco', view.bridge.hump, 0, material === 'stone' ? 8 : WOOD_HUMP_MAX, 0.25, 'm', (v) => ({
+            hump: v,
+          })),
+        );
+      if (material === 'stone') {
+        parts.push(this.check('Pilares até o fundo', view.bridge.pillars, (v) => ({ pillars: v })));
+        parts.push(this.check('Mureta nas beiras', view.bridge.parapet, (v) => ({ parapet: v })));
+      } else if (material === 'wood') {
+        parts.push(this.check('Pernas até o chão', view.bridge.pillars, (v) => ({ pillars: v })));
+        parts.push(this.check('Postes e corda nas beiras', view.bridge.parapet, (v) => ({ parapet: v })));
+      }
     } else {
       parts.push(
         this.range('Altura do degrau', view.stairs.rise, STONE_RISE_MIN, STONE_RISE_MAX, 0.05, 'm', (v) => ({

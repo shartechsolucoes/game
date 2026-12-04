@@ -40,7 +40,17 @@ function run(name: string, plan: StonePlan | null) {
 }
 
 // Ponte entre a praia da ilha em camadas e o platô da costa (os pontos do primeiro script), sobre o mapa sem edições.
-for (const opts of [{}, { hump: 0, pillars: false, parapet: false }, { halfWidth: 2.5, hump: 4 }, { halfWidth: 1 }]) {
+for (const opts of [
+  {},
+  { hump: 0, pillars: false, parapet: false },
+  { halfWidth: 2.5, hump: 4 },
+  { halfWidth: 1 },
+  { material: 'wood', hump: 0 },
+  { material: 'wood', hump: 2, halfWidth: 1 },
+  { material: 'wood', hump: 1, pillars: false, parapet: false },
+  { material: 'rope', halfWidth: 1 },
+  { material: 'rope', halfWidth: 1.6 },
+] as const) {
   run(`Ponte ${JSON.stringify(opts)}`, planStoneBridge(base, { x: 190, z: -552 }, { x: 240, z: -531 }, opts));
 }
 
