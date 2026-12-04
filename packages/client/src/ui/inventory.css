@@ -449,6 +449,13 @@
 .inv-map-frame {
   display: flex;
   width: 100%;
+  /* Altura fixa: sem ela o canvas (720×900) cresce pela proporção e passa da janela. */
+  height: min(66vh, 620px);
+}
+.inv-map-frame .worldmap canvas {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
 }
 .inv-soon {
   display: grid;
