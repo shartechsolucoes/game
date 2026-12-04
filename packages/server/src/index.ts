@@ -152,7 +152,7 @@ const server = new Server({
     });
 
     // Configurações do jogador (por nome). O cliente valida os limites ao aplicar; aqui só guardamos campos conhecidos.
-    const SETTING_KEYS = new Set(['resolution', 'glow', 'viewDistance', 'fov', 'sensitivity', 'showStats']);
+    const SETTING_KEYS = new Set(['resolution', 'glow', 'viewDistance', 'fov', 'sensitivity', 'showStats', 'shadows', 'sunRays']);
     app.get('/api/settings', async (req, res) => {
       const name = nameFromHeader(req.headers.authorization);
       if (!name) return void res.status(401).json(null);
@@ -281,7 +281,7 @@ const server = new Server({
       portal: 'portals',
     } as const;
     /** Tipos de pincelada de volume aceitos no lote (sem `kind` é corte de rocha). */
-    const VOLUME_KINDS = new Set(['add', 'raise', 'lower', 'flat', 'level', 'smooth']);
+    const VOLUME_KINDS = new Set(['add', 'raise', 'lower', 'flat', 'level', 'smooth', 'ramp']);
     app.post('/dev/layer-item/:id', async (req, res) => {
       const layerId = Number(req.params.id) === 3 ? 3 : Number(req.params.id) === 2 ? 2 : 1;
       const { op, tool, item } = req.body as {
@@ -332,6 +332,8 @@ const server = new Server({
             const edit: Record<string, number | string> = { x, y, z, radius: b.radius as number };
             if (typeof b.kind === 'string' && VOLUME_KINDS.has(b.kind)) edit.kind = b.kind;
             for (const f of ['height', 'yaw', 'delta'] as const) if (num(b[f])) edit[f] = b[f] as number;
+            // Obra de pedra do editor (ponte, escada): as pinceladas dela saem juntas.
+            if (typeof b.group === 'string' && /^[a-z0-9-]{1,40}$/.test(b.group)) edit.group = b.group;
             list.push(edit as { x: number; z: number });
             continue;
           }
@@ -359,10 +361,25 @@ const server = new Server({
         );
       } else {
         // Peças empilhadas dividem o mesmo (x,z): a altura, o giro e o tipo é que as diferenciam.
-        const same = (o: (typeof list)[number]) =>
-          key !== 'pieces' || (o.y === item.y && o.yaw === item.yaw && o.kind === item.kind);
-        const i = list.findIndex((o) => Math.abs(o.x - item.x!) < 0.01 && Math.abs(o.z - item.z!) < 0.01 && same(o));
-        if (i >= 0) list.splice(i, 1);
+        // Remover em lote (`items`, Ctrl+Z de uma passada inteira): um backup só. Tira sempre o mais recente igual.
+        const targets = (Array.isArray(batch) ? batch.slice(0, 2000) : [item]) as typeof item[];
+        for (const t of targets) {
+          if (typeof t?.x !== 'number' || typeof t.z !== 'number') continue;
+          const g = (t as { group?: unknown }).group;
+          const same = (o: (typeof list)[number]) =>
+            key === 'pieces'
+              ? o.y === t.y && o.yaw === t.yaw && o.kind === t.kind
+              : // Pincelada de obra de pedra: várias no mesmo (x,z); só sai a da mesma obra, altura e tipo.
+                typeof g !== 'string' ||
+                ((o as { group?: string }).group === g && o.y === t.y && (o.kind ?? undefined) === (t.kind ?? undefined));
+          for (let i = list.length - 1; i >= 0; i--) {
+            const o = list[i];
+            if (Math.abs(o.x - t.x) < 0.01 && Math.abs(o.z - t.z) < 0.01 && same(o)) {
+              list.splice(i, 1);
+              break;
+            }
+          }
+        }
       }
       const payload = { ...existing, [key]: list } as LayerCustomData;
       try {

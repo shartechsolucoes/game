@@ -1,6 +1,7 @@
 import type { Scene } from '@babylonjs/core/scene';
 import type { AbstractEngine as Engine } from '@babylonjs/core/Engines/abstractEngine';
 import type { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
+import { setLightingOptions } from './Shadows.ts';
 
 export interface GameSettings {
   /** Escala de renderização (0.5 = metade da resolução, 1 = nativa). */
@@ -15,6 +16,10 @@ export interface GameSettings {
   sensitivity: number;
   /** Mostra ping e FPS no painel. */
   showStats: boolean;
+  /** Sombras do sol (árvores, pedras, relevo e personagens). */
+  shadows: boolean;
+  /** Raios de sol entre copas e montanhas. */
+  godRays: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -24,6 +29,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   fov: 66,
   sensitivity: 1,
   showStats: true,
+  shadows: true,
+  godRays: false,
 };
 
 const STORAGE_KEY = 'ambar.settings';
@@ -41,6 +48,8 @@ export function sanitizeSettings(raw: Partial<Record<keyof GameSettings, unknown
     fov: num(raw.fov, 55, 100, d.fov),
     sensitivity: num(raw.sensitivity, 0.3, 2.5, d.sensitivity),
     showStats: bool(raw.showStats, d.showStats),
+    shadows: bool(raw.shadows, d.shadows),
+    godRays: bool(raw.godRays, d.godRays),
   };
 }
 
@@ -106,5 +115,6 @@ export class GraphicsApplier {
     this.scene.fogDensity = this.baseFogDensity / s.viewDistance;
     this.camera.fov = (s.fov * Math.PI) / 180;
     for (const layer of this.scene.effectLayers) layer.isEnabled = s.glow;
+    setLightingOptions({ shadows: s.shadows, sunRays: s.godRays });
   }
 }

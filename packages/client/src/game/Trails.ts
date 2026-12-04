@@ -23,12 +23,33 @@ const TEXTURE_TILE = 5;
 const LIFT = 0.07;
 /** Amostras por pedaço de malha: cada pedaço some longe da câmera. */
 const CHUNK_SAMPLES = 40;
-/** Além disso (m) da câmera o pedaço some: lá o chão é a malha de longe, mais baixa (ver FAR_SINK em Level1). */
-const VIEW_DISTANCE = 105;
+/** Além disso (m) da câmera o pedaço some: lá o chão é a malha de longe, mais baixa (ver FAR_SINK e VOXEL_VIEW = 160 em Level1). */
+const VIEW_DISTANCE = 155;
 /** Pontos seguidos mais longe que isso (m) não se ligam: viram duas trilhas. */
 const MAX_LINK = 8;
 
+/** Trilhas cujo id começa com isto são estradas de pedra (ferramenta Estrada do editor). */
+export const ROAD_PREFIX = 'road-';
+const isRoad = (kind: string) => kind.startsWith(ROAD_PREFIX);
+
+/** Trechos das estradas de pedra (pares de pontos seguidos), para o gramado não nascer em cima. */
+export function roadSegments(layout: LevelLayout): { ax: number; az: number; bx: number; bz: number; r: number }[] {
+  const out: { ax: number; az: number; bx: number; bz: number; r: number }[] = [];
+  const roads = (layout.trails ?? []).filter((p) => isRoad(p.kind));
+  for (const line of trailLines(roads)) {
+    for (let i = 0; i < line.length - 1; i++) {
+      const a = line[i];
+      const b = line[i + 1];
+      out.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: Math.max(a.radius, b.radius) * EDGE_MARGIN });
+    }
+  }
+  // Ponto solto (passada de um clique só) também limpa a grama.
+  for (const p of roads) out.push({ ax: p.x, az: p.z, bx: p.x, bz: p.z, r: p.radius * EDGE_MARGIN });
+  return out;
+}
+
 let material: StandardMaterial | null = null;
+let roadMaterial: StandardMaterial | null = null;
 let meshes: Mesh[] = [];
 let lastSig = '';
 let observer: Observer<Scene> | null = null;
@@ -36,14 +57,16 @@ let observer: Observer<Scene> | null = null;
 /** Redesenha as trilhas do layout (só quando a lista muda). */
 export function refreshTrails(scene: Scene, layout: LevelLayout): void {
   const list = layout.trails ?? [];
-  const sig = JSON.stringify(list);
+  // A estrada esculpida pela Trilha (pinceladas `ramp`) muda o chão embaixo da faixa: redesenha quando elas mudam.
+  const ramps = (layout.dug ?? []).filter((d) => d.kind === 'ramp').length;
+  const sig = `${JSON.stringify(list)}|${ramps}`;
   if (sig === lastSig && meshes.every((m) => !m.isDisposed())) return;
   lastSig = sig;
   for (const m of meshes) m.dispose();
   meshes = [];
   if (!list.length) return;
-  const mat = trailMaterial(scene);
   for (const line of trailLines(list)) {
+    const mat = isRoad(line[0].kind) ? stoneMaterial(scene) : trailMaterial(scene);
     const samples = smoothLine(line);
     for (let i = 0; i < samples.length - 1; i += CHUNK_SAMPLES) {
       const part = samples.slice(i, Math.min(samples.length, i + CHUNK_SAMPLES + 1));
@@ -198,6 +221,90 @@ function trailMaterial(scene: Scene): StandardMaterial {
   mat.zOffset = -3;
   material = mat;
   return mat;
+}
+
+function stoneMaterial(scene: Scene): StandardMaterial {
+  if (roadMaterial && roadMaterial.getScene() === scene) return roadMaterial;
+  const mat = new StandardMaterial('estrada-mat', scene);
+  mat.diffuseTexture = paintStoneTexture(scene);
+  mat.useAlphaFromDiffuseTexture = true;
+  mat.specularColor = new Color3(0.08, 0.08, 0.08);
+  mat.backFaceCulling = false;
+  mat.zOffset = -3;
+  roadMaterial = mat;
+  return mat;
+}
+
+/**
+ * Textura da estrada: lajes de pedra irregulares (células de Voronoi) com rejunte escuro e beira recortada pelas
+ * próprias pedras. u atravessa a faixa, v corre ao longo e repete (os centros são copiados em ±H para a emenda sumir).
+ */
+function paintStoneTexture(scene: Scene): DynamicTexture {
+  const W = 256;
+  const H = 512;
+  const tex = new DynamicTexture('estrada-tex', { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const img = ctx.createImageData(W, H);
+  const rand = rng(23);
+  const half = 0.5 / EDGE_MARGIN;
+  // Centros das lajes numa grade sacudida (~4 por largura de estrada).
+  const cols = 6;
+  const rows = 22;
+  const base: { x: number; y: number; tone: number; warm: number }[] = [];
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++)
+      base.push({
+        x: ((i + 0.15 + rand() * 0.7) / cols) * W,
+        y: ((j + 0.15 + rand() * 0.7) / rows) * H,
+        tone: 0.78 + rand() * 0.3,
+        warm: rand(),
+      });
+  const pts = [...base, ...base.map((p) => ({ ...p, y: p.y - H })), ...base.map((p) => ({ ...p, y: p.y + H }))];
+  const grain = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) grain[i] = rand();
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let d1 = Infinity;
+      let d2 = Infinity;
+      let best = pts[0];
+      for (const p of pts) {
+        const dy = p.y - y;
+        if (dy > 60 || dy < -60) continue;
+        const d = (p.x - x) ** 2 + dy * dy;
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+          best = p;
+        } else if (d < d2) d2 = d;
+      }
+      // Distância até a linha entre duas lajes (rejunte) e posição da laje na largura.
+      const gap = Math.sqrt(d2) - Math.sqrt(d1);
+      const g = grain[y * W + x];
+      const s = Math.abs((best.x / (W - 1) - 0.5) / half);
+      const sp = Math.abs((x / (W - 1) - 0.5) / half);
+      // Laje com o centro fora da estrada não entra: a beira fica recortada pelas pedras.
+      const inside = s < 0.98 && sp < 1.12;
+      const mortar = smooth(1.2, 3.2, gap);
+      const bevel = smooth(2, 9, gap); // borda da laje um pouco mais escura (relevo pintado)
+      const t = best.tone * (0.86 + 0.14 * bevel) + (g - 0.5) * 0.08;
+      // Cinza levemente quente ou frio por laje (sRGB).
+      const r = (150 + 18 * best.warm) * t;
+      const gg = (146 + 8 * best.warm) * t;
+      const b = (138 - 6 * best.warm) * t;
+      const o = (y * W + x) * 4;
+      img.data[o] = r * mortar + 70 * (1 - mortar);
+      img.data[o + 1] = gg * mortar + 64 * (1 - mortar);
+      img.data[o + 2] = b * mortar + 52 * (1 - mortar);
+      img.data[o + 3] = inside ? 255 : 0;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  tex.update(true);
+  tex.hasAlpha = true;
+  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.anisotropicFilteringLevel = 8;
+  return tex;
 }
 
 /** Ruído que repete na altura da textura (soma de senos com períodos inteiros). */

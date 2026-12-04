@@ -93,6 +93,8 @@ export interface DugEdit {
   height?: number;
   yaw?: number;
   delta?: number;
+  /** Obra de pedra do editor (ponte ou escada) de que a pincelada faz parte: é removida junto com as outras. */
+  group?: string;
 }
 
 export interface LevelLayout {

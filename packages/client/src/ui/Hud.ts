@@ -1,4 +1,6 @@
 import type { ClassDef, LevelLayout, QuestState, SpellDef, XpState } from '@ambar/shared';
+import { Compass } from './Compass.ts';
+import { DayClock } from './DayClock.ts';
 import { Minimap, type MinimapPlayer } from './Minimap.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -34,6 +36,7 @@ export class Hud {
   private respawnCountdown = $('respawn-countdown');
   private worldMap = $('worldmap');
   private minimap: Minimap;
+  private compass: Compass;
 
   /** Barra de magias (teclas Q, R, Z, X): nome e recarga de cada uma. */
   private spellSlots: AbilitySlot[] = [1, 2, 3, 4].map((n) => {
@@ -50,6 +53,8 @@ export class Hud {
 
   constructor(level: LevelLayout, layerId: number) {
     this.minimap = new Minimap($('minimap'), level, layerId);
+    new DayClock($('day-clock'));
+    this.compass = new Compass($('compass'), level);
     const canvas = $('worldmap-canvas') as HTMLCanvasElement;
     /** Ponto do mouse no canvas do mapa (o canvas tem resolução própria). */
     const toCanvas = (e: MouseEvent) => {
@@ -100,6 +105,8 @@ export class Hud {
 
   updateMinimap(players: MinimapPlayer[]) {
     this.minimap.draw(players);
+    const self = players.find((p) => p.isSelf);
+    if (self) this.compass.update(self.yaw, self.x, self.z);
     if (!this.worldMap.hidden) this.minimap.drawFull($('worldmap-canvas') as HTMLCanvasElement, players);
   }
 
@@ -186,7 +193,9 @@ export class Hud {
   addKill(text: string) {
     const el = document.createElement('div');
     el.className = 'kill-entry';
-    el.textContent = text;
+    const label = document.createElement('span');
+    label.textContent = text;
+    el.append(document.createElement('i'), label);
     this.killfeed.prepend(el);
     setTimeout(() => el.remove(), 6000);
     while (this.killfeed.children.length > 5) this.killfeed.lastChild?.remove();
@@ -210,7 +219,7 @@ export class Hud {
     const box = $('quest');
     box.hidden = false;
     box.classList.toggle('done', q.done);
-    $('quest-title').textContent = q.done ? `✔ ${q.title}` : `Missão: ${q.title}`;
+    $('quest-title').textContent = q.done ? `✔ ${q.title}` : q.title;
     $('quest-desc').textContent = q.done ? '' : q.description;
     $('quest-list').replaceChildren(
       ...q.objectives.map((o) => {
@@ -231,6 +240,7 @@ export class Hud {
   setXp(x: XpState) {
     const badge = $('level-badge');
     badge.textContent = String(x.level);
+    $('level-text').textContent = String(x.level);
     $('xp-fill').style.width = x.span > 0 ? `${(x.into / x.span) * 100}%` : '100%';
     $('xp-text').textContent = x.span > 0 ? `${x.into} / ${x.span} XP` : 'Nível máximo';
     if (x.gained) {

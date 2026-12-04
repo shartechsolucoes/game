@@ -7,6 +7,9 @@ import {
   MESHY_CATALOG,
   MESHY_CREATURE_MENU,
   PROPS,
+  TRAIL_ROAD_SLOPE,
+  TRAIL_ROAD_SLOPE_MAX,
+  TRAIL_ROAD_SLOPE_MIN,
   isCreatureKind,
   type HousePiece,
 } from '@ambar/shared';
@@ -67,6 +70,22 @@ function keyHint(keys: string[], icon: keyof typeof KEY_ICONS, title: string): H
   el.title = title;
   el.innerHTML = `${keys.map((k) => `<kbd>${k}</kbd>`).join('')}<svg viewBox="0 0 64 64" aria-hidden="true">${KEY_ICONS[icon]}</svg>`;
   return el;
+}
+
+/** Teclas que valem para cada tipo de item (menu lateral). */
+function sideKeysFor(category: Category): HTMLElement[] {
+  const size = () => keyHint(['Z', 'X'], 'size', 'Tamanho: roda do mouse ou Z / X');
+  const rotate = () => keyHint(['R'], 'rotate', 'Girar (Shift: ao contrário)');
+  switch (category) {
+    case 'terrain':
+    case 'paint':
+      return [size()];
+    case 'build':
+    case 'house':
+      return [rotate(), keyHint(['C'], 'stack', 'Empilhar')];
+    default:
+      return [size(), rotate(), keyHint(['H'], 'highlight', 'Destaque do item')];
+  }
 }
 
 const CATEGORIES: { id: Category; label: string }[] = [
@@ -297,6 +316,24 @@ const ITEMS_TODOS: MenuItem[] = [
     icon: `<path d="M6 54 L14 18 L32 8 L52 16 L58 54 Z" fill="#7d7b80" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M20 54 V38 Q32 18 44 38 V54 Z" fill="#14121a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 18 L24 26 M52 16 L44 28" stroke="#4a4950" stroke-width="2"/>`,
   },
   {
+    // Ponte de pedra em arco: clique na ponta A, na ponta B, ajuste no painel e grave (Camada 1).
+    tool: 'bridge',
+    label: 'Ponte de pedra',
+    key: '',
+    paint: true,
+    category: 'terrain',
+    icon: `<path d="M2 58 V34 H12 V58 Z M52 58 V34 H62 V58 Z" fill="#7d7b80" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M10 34 Q32 14 54 34 V42 Q32 26 10 42 Z" fill="#a8a29a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M27 37 V58 H37 V37" fill="#8f8a80" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M12 30 Q32 10 52 30" stroke="#5e5a52" stroke-width="3" fill="none" stroke-dasharray="4 3"/>`,
+  },
+  {
+    // Escada de lajes que segue o caminho arrastado na encosta (Camada 1).
+    tool: 'stoneStairs',
+    label: 'Escada de pedra',
+    key: '',
+    paint: true,
+    category: 'terrain',
+    icon: `<path d="M4 58 Q30 54 40 30 Q46 14 60 8 V58 Z" fill="#7fae57" opacity=".55"/><path d="M8 56 H20 V48 H28 V40 H36 V32 H44 V24 H52 V16 H58 V56 Z" fill="#a8a29a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M20 48 H58 M28 40 H58 M36 32 H58 M44 24 H58" stroke="#5e5a52" stroke-width="1.5"/>`,
+  },
+  {
     tool: 'paintDirt',
     label: 'Terra',
     key: '',
@@ -348,6 +385,19 @@ const ITEMS_TODOS: MenuItem[] = [
       <path d="M32 14 L60 28 L32 42 L4 28 Z" fill="#85848c" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M18 26 L28 30 L24 36 M28 30 L40 25 M40 25 L46 30 M34 20 L40 25" fill="none" stroke="#35343a" stroke-width="2" stroke-linecap="round"/>`,
   },
   {
+    // Estrada de pedras: a mesma ferramenta Trilha com lajes de pedra (Trails.ts) e sem grama em cima (GrassField).
+    id: 'trail:stone',
+    tool: 'trail',
+    kind: 'stone',
+    label: 'Estrada de pedras',
+    key: '',
+    paint: true,
+    category: 'paint',
+    icon: `<path d="M32 42 L60 28 V40 L32 56 Z" fill="#5a3a20" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M32 42 L4 28 V40 L32 56 Z" fill="#5a3a20" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+      <path d="M32 14 L60 28 L32 42 L4 28 Z" fill="#62a83e" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 23 L24 18 L50 33 L40 38 Z" fill="#9a958c" stroke="#3c3a36" stroke-width="1.5" stroke-linejoin="round"/><path d="M20 20 L23 26 L19 28 M27 24 L31 22 L33 28 M34 30 L38 27 M41 31 L44 35" fill="none" stroke="#3c3a36" stroke-width="1.5" stroke-linecap="round"/>`,
+  },
+  {
     // Trilha de terra com pedrinhas na beira (Trails.ts). O pincel antigo "Caminho" (paintPath) saiu do menu: pintava
     // borrado (~1,5 m por pixel) e marrom-avermelhado.
     tool: 'trail',
@@ -387,12 +437,36 @@ export class EditorPanel {
   private category: Category = 'terrain';
   private paintAvailable = true;
 
+  /** Menu lateral: itens e teclas do tipo da ferramenta escolhida. */
+  private side = document.createElement('aside');
+  private sideTitle = document.createElement('h3');
+  private sideItems = document.createElement('div');
+  private sideKeys = document.createElement('div');
+  private sideCategory: Category | null = null;
+  /** Opções da Trilha (aparecem no menu lateral com a Trilha ou a Estrada de pedras escolhida). */
+  private trailBox = document.createElement('div');
+  /** Avisa o editor quando muda uma opção da estrada da Trilha. */
+  onTrailRoad?: (opts: { carve: boolean; width: number; slope: number }) => void;
+  private onSelect: (choice: { tool: EditorTool; kind?: string; stay?: boolean } | null) => void;
+
   private context = $('editor-context');
   private contextTitle = $('context-title');
   private contextActions = $('context-actions');
 
-  /** `onSelect(null)` = fechou o menu sem escolher; `kind` vem nos botões de modelo do Meshy. */
-  constructor(onSelect: (choice: { tool: EditorTool; kind?: string } | null) => void) {
+  /**
+   * `onSelect(null)` = fechou o menu sem escolher; `kind` vem nos botões de modelo do Meshy; `stay` = veio do menu
+   * de baixo e o cursor continua solto (volta a mirar ao soltar o Alt).
+   */
+  constructor(onSelect: (choice: { tool: EditorTool; kind?: string; stay?: boolean } | null) => void) {
+    this.onSelect = onSelect;
+    this.side.className = 'editor-side frame panel';
+    this.side.hidden = true;
+    this.sideItems.className = 'editor-side-items';
+    this.sideKeys.className = 'editor-side-keys';
+    this.side.append(this.sideTitle, this.sideItems, this.trailBox, this.sideKeys);
+    this.buildTrailBox();
+    this.side.addEventListener('click', (e) => e.stopPropagation());
+    this.panel.after(this.side);
     const ring = this.menu.querySelector('.radial-ring') as HTMLElement;
     const center = this.menu.querySelector('.radial-center') as HTMLElement;
     ITEMS.forEach((item) => {
@@ -451,6 +525,8 @@ export class EditorPanel {
       keyHint(['R'], 'rotate', 'Girar peça (Shift: ao contrário)'),
       keyHint(['-'], 'gem', 'Coletável (B troca o tipo)'),
       keyHint(['Q'], 'menu', 'Ferramentas'),
+      keyHint(['Ctrl', 'Z'], 'rotate', 'Desfazer o último clique ou passada'),
+      keyHint(['Alt'], 'place', 'Segure Alt para clicar no menu de baixo'),
     );
     this.showCategory('terrain');
     // Clique fora dos itens fecha o menu.
@@ -516,6 +592,9 @@ export class EditorPanel {
 
   show(visible: boolean) {
     this.panel.hidden = !visible;
+    this.side.hidden = !visible || !this.sideCategory;
+    // No editor o menu lateral fica embaixo, no lugar da barra de poderes.
+    document.body.classList.toggle('editing', visible);
     if (!visible) this.closeMenu();
   }
 
@@ -568,5 +647,90 @@ export class EditorPanel {
       this.toolIcon.title = item.label;
       this.toolIcon.innerHTML = toolArt(item);
     }
+    this.renderSide(item);
+  }
+
+  /** Monta o menu lateral para o tipo do item escolhido (refaz só quando o tipo muda). */
+  private renderSide(item: MenuItem | undefined) {
+    const category = item?.category ?? null;
+    if (category !== this.sideCategory) {
+      this.sideCategory = category;
+      if (category) {
+        this.sideTitle.textContent = CATEGORIES.find((c) => c.id === category)?.label ?? '';
+        const items = ITEMS.filter((it) => it.category === category && (!it.paint || this.paintAvailable));
+        this.sideItems.replaceChildren(
+          ...items.map((it) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'side-item';
+            b.dataset.id = itemId(it);
+            b.title = it.label;
+            b.setAttribute('aria-label', it.label);
+            b.innerHTML = toolArt(it);
+            b.addEventListener('click', () => this.onSelect({ tool: it.tool, kind: it.kind, stay: true }));
+            return b;
+          }),
+        );
+        this.sideKeys.replaceChildren(...sideKeysFor(category));
+      }
+      if (!this.panel.hidden) this.side.hidden = !category;
+    }
+    for (const b of this.sideItems.querySelectorAll<HTMLButtonElement>('.side-item')) {
+      b.classList.toggle('active', !!item && b.dataset.id === itemId(item));
+    }
+    this.trailBox.hidden = item?.tool !== 'trail';
+  }
+
+  /**
+   * Opções da Trilha: "Aplainar terreno" faz a passada virar uma estrada plana de lado a lado, cortada no morro e com
+   * a subida limitada (só na Camada 1); largura total da faixa (m, no tamanho 1) e inclinação máxima (%).
+   */
+  private buildTrailBox() {
+    const box = this.trailBox;
+    box.className = 'editor-trail-opts';
+    box.hidden = true;
+    const opts = { carve: true, width: 2.2, slope: TRAIL_ROAD_SLOPE };
+    const carve = document.createElement('input');
+    carve.type = 'checkbox';
+    carve.checked = opts.carve;
+    const width = document.createElement('input');
+    width.type = 'range';
+    width.min = '1';
+    width.max = '8';
+    width.step = '0.2';
+    width.value = String(opts.width);
+    const slope = document.createElement('input');
+    slope.type = 'range';
+    slope.min = String(Math.round(TRAIL_ROAD_SLOPE_MIN * 100));
+    slope.max = String(Math.round(TRAIL_ROAD_SLOPE_MAX * 100));
+    slope.step = '5';
+    slope.value = String(Math.round(opts.slope * 100));
+    const widthOut = document.createElement('output');
+    const slopeOut = document.createElement('output');
+    const label = (...parts: (string | HTMLElement)[]) => {
+      const l = document.createElement('label');
+      l.append(...parts);
+      return l;
+    };
+    const update = () => {
+      opts.carve = carve.checked;
+      opts.width = Number(width.value);
+      opts.slope = Number(slope.value) / 100;
+      widthOut.textContent = `${opts.width.toFixed(1)} m`;
+      slopeOut.textContent = `${slope.value}%`;
+      slope.disabled = !opts.carve;
+      this.onTrailRoad?.({ ...opts });
+    };
+    for (const el of [carve, width, slope]) {
+      el.addEventListener('input', update);
+      // Solta o foco: as teclas do jogo (WASD, T/G...) não mexem no controle depois de escolher.
+      el.addEventListener('change', () => el.blur());
+    }
+    box.append(
+      label(carve, ' Aplainar terreno'),
+      label('Largura ', width, widthOut),
+      label('Subida máx. ', slope, slopeOut),
+    );
+    update();
   }
 }

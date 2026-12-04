@@ -18,6 +18,7 @@ import { importarModelo as ImportMeshAsync } from './importarModelo.ts';
 import '@babylonjs/loaders/glTF/2.0/glTFLoader';
 import { applyAtmosphere } from './Atmosphere.ts';
 import { createSky, dimAtNight } from './Sky.ts';
+import { createSunLighting } from './Shadows.ts';
 import { createLowPolyTrees } from './Trees.ts';
 import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
@@ -32,6 +33,7 @@ import {
   walkFloor,
   editShapes,
   editField,
+  editSpans,
   levelFills,
   digRadiusAt,
   shapeBounds,
@@ -284,7 +286,7 @@ const EDGES = [
 const voxelChunks = new Map<string, { sig: string; mesh: Mesh | null }>();
 
 /** Raio (m) em volta da câmera desenhado em voxels; além dele fica a malha simples (createFarTerrain). */
-const VOXEL_VIEW = 110;
+const VOXEL_VIEW = 160;
 /** Pedaço já montado só sai além deste raio: folga para não montar e desmontar quem anda na beira. */
 const VOXEL_KEEP = VOXEL_VIEW + 2 * VOXEL_CHUNK;
 /** A câmera precisa andar isto (m) para a lista de pedaços em volta dela ser refeita. */
@@ -777,8 +779,10 @@ const FAR_STEP = 4;
 const FAR_TILE = 24;
 /** A malha de longe fica este tanto (m) abaixo do chão: perto da câmera os voxels ficam por cima dela. */
 const FAR_SINK = 0.8;
-/** Blocos da malha de longe, com a caixa (x, z) e a soma das alturas com que foram montados. */
-const farTiles = new Map<string, { mesh: Mesh | null; x0: number; z0: number; x1: number; z1: number; sum: number }>();
+/** Raio (m) da erosão das pinceladas na malha de longe: o espaçamento dos vértices (ver farHeight). */
+const FAR_ERODE = 3;
+/** Blocos da malha de longe, com a caixa (x, z) e a assinatura (alturas e pinceladas) com que foram montados. */
+const farTiles = new Map<string, { mesh: Mesh | null; x0: number; z0: number; x1: number; z1: number; sig: string }>();
 
 /**
  * Malha simples do mapa inteiro (um vértice a cada FAR_STEP células, pela altura da física), para além do raio dos
@@ -789,6 +793,7 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
   if (!hm) return;
   const { cols, rows, cell, minX, minZ, data } = hm;
   const base = hm.baseData;
+  const shapes = editShapes(layout);
   const ni = Math.floor((cols - 1) / FAR_STEP);
   const nj = Math.floor((rows - 1) / FAR_STEP);
   for (let tj = 0; tj * FAR_TILE < nj; tj++) {
@@ -804,9 +809,22 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
           sum += data[k] + (base ? base[k] * 1e-3 : 0);
         }
       }
+      // Pinceladas que tocam o bloco (com a folga da erosão): entram na assinatura e na altura.
+      const bx0 = minX + i0 * FAR_STEP * cell - FAR_ERODE;
+      const bx1 = minX + i1 * FAR_STEP * cell + FAR_ERODE;
+      const bz0 = minZ + j0 * FAR_STEP * cell - FAR_ERODE;
+      const bz1 = minZ + j1 * FAR_STEP * cell + FAR_ERODE;
+      const touch = shapes.filter(
+        (s) =>
+          s.x + s.radius * DIG_EXTENT >= bx0 &&
+          s.x - s.radius * DIG_EXTENT <= bx1 &&
+          s.z + s.radius * DIG_EXTENT >= bz0 &&
+          s.z - s.radius * DIG_EXTENT <= bz1,
+      );
+      const sig = `${sum}|${touch.length ? JSON.stringify(touch) : ''}`;
       const key = `${ti},${tj}`;
       const old = farTiles.get(key);
-      if (old && old.sum === sum && (!old.mesh || !old.mesh.isDisposed())) continue;
+      if (old && old.sig === sig && (!old.mesh || !old.mesh.isDisposed())) continue;
       old?.mesh?.dispose(false, false);
       const w = i1 - i0 + 1;
       const positions: number[] = [];
@@ -815,7 +833,7 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
         for (let i = i0; i <= i1; i++) {
           const x = minX + i * FAR_STEP * cell;
           const z = minZ + j * FAR_STEP * cell;
-          positions.push(x, groundHeight(layout, x, z) - FAR_SINK, z);
+          positions.push(x, farHeight(layout, touch, x, z) - FAR_SINK, z);
         }
       }
       for (let j = 0; j < j1 - j0; j++) {
@@ -847,10 +865,27 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
         z0: minZ + j0 * FAR_STEP * cell,
         x1: minX + i1 * FAR_STEP * cell,
         z1: minZ + j1 * FAR_STEP * cell,
-        sum,
+        sig,
       });
     }
   }
+}
+
+/**
+ * Altura da malha de longe em (x, z): o topo da rocha com as pinceladas (rochas criadas, ilhas, cortes), para elas
+ * aparecerem de longe em vez de surgirem ao chegar perto. É o menor topo num raio de FAR_ERODE: entre dois
+ * vértices (3 m) a malha nunca sobe acima do chão de um corte, então não fura o terreno de voxels perto da câmera.
+ */
+function farHeight(layout: LevelLayout, touch: EditShape[], x: number, z: number): number {
+  if (!touch.length) return groundHeight(layout, x, z);
+  const top = (px: number, pz: number) => {
+    const g = groundHeight(layout, px, pz);
+    const spans = editSpans(touch, px, pz, g);
+    return spans.length ? spans[spans.length - 1].hi : g;
+  };
+  let h = Infinity;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) h = Math.min(h, top(x + a * FAR_ERODE, z + b * FAR_ERODE));
+  return h;
 }
 
 /**
@@ -913,6 +948,8 @@ export function buildLevel1(scene: Scene): LevelLayout {
   });
   // Ciclo de dia e noite: o céu move o sol e as luas e acerta essas luzes a cada quadro.
   createSky(scene, { ...lights, sunColor, bounce });
+  // Sombras do sol (e do luar) e raios de sol entre copas e montanhas.
+  createSunLighting(scene, lights.sun);
 
   setTerrainBiomes(scene, layout);
   createGrassField(scene, layout);

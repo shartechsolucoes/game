@@ -205,6 +205,48 @@
         background: radial-gradient(circle at 50% 35%, #34485c, #1b2530 70%);
         --poster-color: transparent;
       }
+      #escala {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 50% 35%, #34485c, #1b2530 70%);
+      }
+      #escala[hidden] {
+        display: none;
+      }
+      #escala canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #escalaLegenda {
+        position: absolute;
+        right: 12px;
+        bottom: 12px;
+        font-size: 12px;
+        background: rgba(0, 0, 0, 0.45);
+        padding: 6px 10px;
+        border-radius: 6px;
+      }
+      .escalaBox {
+        display: grid;
+        gap: 6px;
+        margin-top: 6px;
+        font-size: 12px;
+      }
+      .escalaBox[hidden] {
+        display: none;
+      }
+      .escalaBox .linha {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .escalaBox input[type='number'] {
+        width: 70px;
+      }
+      .escalaBox input[type='range'] {
+        flex: 1;
+      }
       #msg {
         position: absolute;
         top: 12px;
@@ -275,6 +317,7 @@
         interaction-prompt="none"
         alt="Modelo 3D"
       ></model-viewer>
+      <div id="escala" hidden><div id="escalaLegenda">Arqueiro e Matreus: 1,8 m · grade de 1 m</div></div>
       <div id="msg" hidden></div>
     </main>
     <aside class="painel" id="painel">
@@ -287,6 +330,14 @@
           <select id="abaIn" title="Aba do menu do editor onde o modelo aparece"></select>
           <label><input type="checkbox" id="solidoIn" /> Sólido (o jogador não atravessa)</label>
           <select id="destinoIn" title="Para qual camada o portal leva" hidden></select>
+          <div class="escalaBox" id="escalaBox" hidden>
+            <label><input type="checkbox" id="escalaVer" checked /> Comparar com o personagem (1,8 m)</label>
+            <div class="linha">
+              Altura no jogo
+              <input type="range" id="alturaRange" min="0.2" max="30" step="0.1" />
+              <input type="number" id="alturaIn" min="0.1" max="200" step="0.1" title="Altura em metros (tamanho 1x do editor)" /> m
+            </div>
+          </div>
         </div>
         <input id="tagIn" placeholder="ex: musgo, cristal, ruína" />
         <div class="row">
@@ -782,6 +833,7 @@
         abaIn.value = jogo[m.key]?.aba || 'terrain';
         destinoIn.value = jogo[m.key]?.destino || '2';
         syncDestino();
+        syncEscala();
         showMsg('Carregando ' + m.name + '…');
         viewer.src = m.url;
         renderList();
@@ -864,7 +916,9 @@
         if (tipoIn.value) tipos[m.key] = tipoIn.value;
         else delete tipos[m.key];
         if (usoJogo.checked) {
+          const alturaAntiga = jogo[m.key]?.altura;
           jogo[m.key] = { usar: true, aba: abaIn.value, solido: solidoIn.checked };
+          if (alturaAntiga) jogo[m.key].altura = alturaAntiga;
           if (abaIn.value === 'portals') jogo[m.key].destino = destinoIn.value;
         } else delete jogo[m.key];
         saveJogo();
@@ -897,6 +951,50 @@
       abaIn.innerHTML = ABAS.map(([id, nome]) => '<option value="' + id + '">' + nome + '</option>').join('');
       destinoIn.innerHTML = DESTINOS.map(([id, nome]) => '<option value="' + id + '">' + nome + '</option>').join('');
       abaIn.addEventListener('change', syncDestino);
+
+      // ---- Escala no jogo: altura (m) do modelo no tamanho 1x do editor, comparada com o personagem. ----
+      /** Igual a ALTURA_PADRAO em scripts/preparar-meshy.mjs: vale quando o modelo não tem altura escolhida. */
+      const ALTURA_PADRAO = { terrain: 1, paint: 1, trees: 6, plants: 1.5, rocks: 3, build: 4, blocks: 1, portals: 4.5 };
+      const escalaBox = document.getElementById('escalaBox');
+      const escalaVer = document.getElementById('escalaVer');
+      const alturaIn = document.getElementById('alturaIn');
+      const alturaRange = document.getElementById('alturaRange');
+      const escalaEl = document.getElementById('escala');
+      const alturaAtual = () => {
+        const m = models[current];
+        const j = m && jogo[m.key];
+        return (j && j.altura) || ALTURA_PADRAO[abaIn.value] || 2;
+      };
+      function syncEscala() {
+        const m = models[current];
+        const comAltura = !!m && usoJogo.checked && abaIn.value !== 'creatures' && abaIn.value !== 'collectibles';
+        escalaBox.hidden = !comAltura;
+        const ver = comAltura && escalaVer.checked;
+        escalaEl.hidden = !ver;
+        if (!comAltura) return;
+        const h = alturaAtual();
+        alturaIn.value = String(h);
+        alturaRange.value = String(Math.min(30, h));
+        if (ver && window.escala3d) window.escala3d.mostrar(m.url, h);
+      }
+      function mudarAltura(v) {
+        const m = models[current];
+        const h = Math.round(Number(v) * 100) / 100;
+        if (!m || !usoJogo.checked || !(h > 0)) return;
+        if (!jogo[m.key]) jogo[m.key] = { usar: true, aba: abaIn.value, solido: solidoIn.checked };
+        jogo[m.key].altura = h;
+        saveJogo();
+        alturaIn.value = String(h);
+        alturaRange.value = String(Math.min(30, h));
+        if (escalaVer.checked && window.escala3d) window.escala3d.altura(h);
+      }
+      alturaIn.addEventListener('change', () => mudarAltura(alturaIn.value));
+      alturaRange.addEventListener('input', () => mudarAltura(alturaRange.value));
+      escalaVer.addEventListener('change', syncEscala);
+      usoJogo.addEventListener('change', syncEscala);
+      abaIn.addEventListener('change', syncEscala);
+      window.addEventListener('escala3d-pronto', syncEscala);
+
       carregarDoArquivo().finally(() => {
         renderParametros();
         loadFolderList();
@@ -904,6 +1002,123 @@
         renderTipoFilter();
         renderList();
       });
+    </script>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module">
+      // Vista de escala: o modelo (base no chão, na altura escolhida) ao lado do personagem do jogo (1,8 m).
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+      import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+      const box = document.getElementById('escala');
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      box.prepend(renderer.domElement);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 2000);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      scene.add(new THREE.HemisphereLight(0xdde8ff, 0x3a3226, 1.6));
+      const sol = new THREE.DirectionalLight(0xffffff, 2);
+      sol.position.set(5, 10, 6);
+      scene.add(sol);
+      const grade = new THREE.GridHelper(200, 200, 0x8aa0b4, 0x4a5a6a);
+      scene.add(grade);
+      const loader = new GLTFLoader();
+      const PERSONAGEM_ALTURA = 1.8;
+
+      let personagem = null;
+      let matreus = null;
+      let modelo = null;
+      let modeloBase = null; // tamanho do modelo original (antes da escala)
+      let urlAtual = '';
+      let alturaAtual = 1;
+
+      const medir = (obj) => new THREE.Box3().setFromObject(obj);
+      function ajustar(obj, altura) {
+        obj.scale.setScalar(1);
+        obj.position.set(0, 0, 0);
+        const b = medir(obj);
+        const h = b.max.y - b.min.y || 1;
+        const k = altura / h;
+        obj.scale.setScalar(k);
+        const c = medir(obj);
+        obj.position.x -= (c.min.x + c.max.x) / 2;
+        obj.position.z -= (c.min.z + c.max.z) / 2;
+        obj.position.y -= c.min.y;
+        return medir(obj);
+      }
+      function arrumar() {
+        if (!modelo) return;
+        const b = ajustar(modelo, alturaAtual);
+        const largura = b.max.x - b.min.x;
+        if (personagem) {
+          ajustar(personagem, PERSONAGEM_ALTURA);
+          personagem.position.x += b.min.x - 0.6 - 0.3; // ao lado, à esquerda do modelo
+        }
+        if (matreus) {
+          ajustar(matreus, PERSONAGEM_ALTURA);
+          matreus.position.x += b.max.x + 0.6 + 0.3; // do outro lado, à direita
+        }
+        const alto = Math.max(alturaAtual, PERSONAGEM_ALTURA);
+        const dist = Math.max(alto, largura + 3) * 1.6 + 2;
+        controls.target.set(0, alto / 2, 0);
+        camera.position.set(controls.target.x + dist * 0.35, alto * 0.6 + 0.5, dist);
+        controls.update();
+      }
+
+      loader.load('/personagem.glb', (g) => {
+        personagem = g.scene;
+        scene.add(personagem);
+        arrumar();
+      });
+
+      loader.load('/personagem-matreus.glb', (g) => {
+        matreus = g.scene;
+        scene.add(matreus);
+        arrumar();
+      });
+
+      window.escala3d = {
+        mostrar(url, altura) {
+          alturaAtual = altura;
+          if (url === urlAtual && modelo) return arrumar();
+          urlAtual = url;
+          if (modelo) scene.remove(modelo);
+          modelo = null;
+          loader.load(url, (g) => {
+            if (url !== urlAtual) return;
+            modelo = g.scene;
+            scene.add(modelo);
+            arrumar();
+          });
+        },
+        altura(h) {
+          alturaAtual = h;
+          if (modelo) ajustar(modelo, h);
+        },
+      };
+      window.dispatchEvent(new Event('escala3d-pronto'));
+
+      function quadro() {
+        requestAnimationFrame(quadro);
+        if (box.hidden) return;
+        const w = box.clientWidth;
+        const h = box.clientHeight;
+        if (renderer.domElement.width !== w || renderer.domElement.height !== h) {
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        }
+        renderer.render(scene, camera);
+      }
+      quadro();
     </script>
   </body>
 </html>

@@ -835,6 +835,22 @@ export function editShapes(level: Pick<LevelLayout, 'dug'>): EditShape[] {
       case 'level':
         out.push({ ...base, op: 'flat', support: true });
         break;
+      case 'ramp': {
+        // Estrada da Trilha (trailRoad.ts): Aplainar inclinado e alto, que corta o morro acima da pista e aterra
+        // abaixo dela só onde já há rocha (como o Aplainar novo).
+        const slope = Math.min(1.5, Math.max(0, d.delta ?? 0));
+        const yaw = d.yaw ?? 0;
+        const tall = Math.min(ROAD_MAX_V, Math.max(0.3, (d.height ?? r) / r));
+        out.push({
+          ...base,
+          op: 'flat',
+          v: tall,
+          sx: slope * Math.sin(yaw),
+          sz: slope * Math.cos(yaw),
+          support: true,
+        });
+        break;
+      }
       case 'smooth': {
         const slope = Math.min(1.5, Math.max(0, d.delta ?? 0));
         const yaw = d.yaw ?? 0;
@@ -847,6 +863,9 @@ export function editShapes(level: Pick<LevelLayout, 'dug'>): EditShape[] {
   }
   return out;
 }
+
+/** Escala vertical máxima da pincelada `ramp` (estrada da Trilha): corte fundo sem deixar teto de rocha. */
+export const ROAD_MAX_V = 14;
 
 /** Nome antigo: as operações de volume do nível (cortes e as demais). */
 export const digSpheres = editShapes;

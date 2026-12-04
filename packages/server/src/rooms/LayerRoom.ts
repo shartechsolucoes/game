@@ -62,6 +62,7 @@ import {
   SPAWN_RADIUS,
   TICK_MS,
   applyInput,
+  fallDamage,
   bodyHeight,
   eyeHeight,
   buildLayout,
@@ -80,6 +81,7 @@ import {
   parseInput,
   parseShopTrade,
   parseTeleport,
+  solidSpans,
   parseSpell,
   raySphereHit,
   SPELLS,
@@ -100,6 +102,8 @@ import {
   type ShopState,
   type WeaponDef,
   pickupAmount,
+  ITEMS,
+  itemName,
 } from '@ambar/shared';
 import {
   addItem,
@@ -113,7 +117,6 @@ import {
   getCatalog,
   getInventory,
   getShopState,
-  itemName,
   loadPosition,
   savePosition,
   trade,
@@ -321,7 +324,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (!target) return;
     player.x = target.x;
     player.z = target.z;
-    player.y = groundHeight(this.level, target.x, target.z);
+    // Topo da rocha mais alta: sobre o que o editor construiu (groundHeight ali é o relevo sem as pinceladas).
+    const spans = solidSpans(this.level, target.x, target.z);
+    player.y = spans.length ? spans[spans.length - 1].hi : groundHeight(this.level, target.x, target.z);
     player.vy = 0;
     player.grounded = true;
   }
@@ -600,6 +605,12 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     player.yaw = s.yaw;
     player.pitch = s.pitch;
     player.lastSeq = input.seq;
+    // Dano de queda: o pouso vem da física do servidor, nunca do cliente. Quem cai é o próprio "atacante" (no feed
+    // aparece "fulano caiu").
+    if (s.landed) {
+      const hurt = fallDamage(s.landed) * player.maxHp;
+      if (hurt >= 1) this.applyDamage(client.sessionId, hurt, client.sessionId);
+    }
   }
 
   private handleAttack(client: Client, raw: unknown) {
@@ -871,9 +882,18 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     const player = this.state.players.get(sessionId);
     const client = this.clients.find((c) => c.sessionId === sessionId);
     if (!player || !client) return;
-    const items = await getInventory(player.name).catch(() => []);
+    const [items, pepitas] = await Promise.all([
+      getInventory(player.name).catch(() => []),
+      ensureWallet(player.name).catch(() => 0),
+    ]);
+    // Ordem do catálogo; itens fora dele (chaves antigas) vão para o fim.
+    const order = Object.keys(ITEMS);
+    const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
     client.send(MSG.Inventory, {
-      items: items.map((i) => ({ key: i.key, name: itemName(i.key), quantity: i.quantity })),
+      items: items
+        .sort((a, b) => rank(a.key) - rank(b.key))
+        .map((i) => ({ key: i.key, name: itemName(i.key), quantity: i.quantity })),
+      pepitas,
     } satisfies InventoryState);
   }
 

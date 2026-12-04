@@ -34,20 +34,60 @@ export function setGrassBenders(points: { x: number; y: number; z: number }[]) {
   }
 }
 
+/**
+ * Gramado (GrassField.ts): até `full` m todos os tufos aparecem; daí até `end` sobra só a fração `share`, e nos
+ * últimos `edge` m antes de `end` todos somem. Cada tufo tem uma posição sorteada (grassRank, 0 a 1) e encolhe até o
+ * chão quando a fração passa por ela: some aos poucos em vez de piscar.
+ */
+export const FIELD_FADE = { full: 10, end: 44, share: 0.14, edge: 6 } as const;
+
+/** Fração dos tufos do gramado que aparece a `dist` m da câmera (a mesma conta do shader). */
+export function fieldKeep(dist: number): number {
+  const { full, end, share, edge } = FIELD_FADE;
+  const t = Math.min(1, Math.max(0, (dist - full) / (end - full)));
+  const e = Math.min(1, Math.max(0, (dist - (end - edge)) / edge));
+  return (1 + (share - 1) * t) * (1 - e * e * (3 - 2 * e));
+}
+
+/**
+ * Troca do molde fino (perto) pelo leve (longe), tufo a tufo: cada tufo troca a `at` m da câmera, com uma variação
+ * sorteada de até `band` m. Trocar o bloco inteiro de uma vez desenhava um anel de quadrados em volta do jogador.
+ */
+export const FIELD_LOD_SWITCH = { at: 14, band: 5 } as const;
+
+/** Largura mínima (px) da lâmina do gramado: mais fina que um pixel, ela cintila. */
+const FIELD_MIN_PX = 1.1;
+
+interface WindOptions {
+  height: number;
+  sway: number;
+  /**
+   * Gramado: lâminas engrossam com a distância e tufos somem aos poucos (atributos grassSide e grassRank). `near` e
+   * `far` dizem qual dos dois moldes é, e cada um só desenha os tufos do seu lado de FIELD_LOD_SWITCH.
+   */
+  field: false | 'near' | 'far';
+}
+
+/**
+ * Número de cada combinação de opções do vento, posto num define: o Babylon reaproveita o shader compilado pelos
+ * defines, não pelo código injetado, e sem isso a grama de perto e a de longe usavam o mesmo shader (e uma sumia).
+ */
+const variants = new Map<string, number>();
+
 /** Opções do plugin em construção: o construtor da base já pede o código do shader, antes dos campos existirem. */
-let pendingWind = { height: TUFT_HEIGHT, sway: 1 };
+let pendingWind: WindOptions = { height: TUFT_HEIGHT, sway: 1, field: false };
 
 /** Vento e pisoteio no vertex shader do material PBR: só os vértices de cima se mexem, a base fica no chão. */
 export class GrassWindPlugin extends MaterialPluginBase {
-  private wind!: { height: number; sway: number };
+  private wind!: WindOptions;
 
   /**
    * `height`: altura (m, no molde) em que o vértice já balança por inteiro; abaixo disso, menos (a base fica presa).
    * `sway`: multiplica a amplitude do vento (plantas maiores balançam mais que a grama).
    */
-  constructor(material: Material, height = TUFT_HEIGHT, sway = 1) {
-    pendingWind = { height, sway };
-    super(material, 'GrassWind', 200, { GRASS_WIND: false });
+  constructor(material: Material, height = TUFT_HEIGHT, sway = 1, field: WindOptions['field'] = false) {
+    pendingWind = { height, sway, field };
+    super(material, 'GrassWind', 200, { GRASS_WIND: false, GRASS_VARIANT: 0 });
     this.wind = pendingWind;
     this._enable(true);
   }
@@ -60,8 +100,19 @@ export class GrassWindPlugin extends MaterialPluginBase {
     return (this.wind ?? pendingWind).sway;
   }
 
+  private get field(): WindOptions['field'] {
+    return (this.wind ?? pendingWind).field;
+  }
+
+  getAttributes(attributes: string[]) {
+    if (this.field) attributes.push('grassSide', 'grassRank');
+  }
+
   prepareDefines(defines: Record<string, unknown>) {
     defines.GRASS_WIND = true;
+    const key = `${this.height}|${this.sway}|${this.field}`;
+    if (!variants.has(key)) variants.set(key, variants.size + 1);
+    defines.GRASS_VARIANT = variants.get(key);
   }
 
   isCompatible(): boolean {
@@ -78,18 +129,24 @@ export class GrassWindPlugin extends MaterialPluginBase {
       return {
         ubo: [
           { name: 'grassTime', size: 1, type: 'float' },
+          ...(this.field ? [{ name: 'grassView', size: 4, type: 'vec4' }] : []),
           // Um vec4 por corpo: o bloco do material no WebGPU não aceita matriz de vec4 vinda de plugin.
           ...Array.from({ length: MAX_BENDERS }, (_, i) => ({ name: `grassBender${i}`, size: 4, type: 'vec4' })),
         ],
       };
     }
-    return { ubo: [], externalUniforms: ['grassTime', 'grassBenders'] };
+    return { ubo: [], externalUniforms: ['grassTime', 'grassBenders', ...(this.field ? ['grassView'] : [])] };
   }
 
-  bindForSubMesh(ub: UniformBuffer, _scene: Scene, _engine: unknown, subMesh: SubMesh) {
+  bindForSubMesh(ub: UniformBuffer, scene: Scene, _engine: unknown, subMesh: SubMesh) {
     const time = (performance.now() / 1000) % 628;
+    // Câmera e tamanho (m) de um pixel a 1 m dela, para a largura mínima das lâminas.
+    const cam = scene.activeCamera;
+    const eye = cam?.globalPosition;
+    const pixel = cam ? (2 * Math.tan(cam.fov / 2)) / Math.max(1, scene.getEngine().getRenderHeight()) : 0;
     if (this.webgpu) {
       ub.updateFloat('grassTime', time);
+      if (this.field) ub.updateFloat4('grassView', eye?.x ?? 0, eye?.y ?? 0, eye?.z ?? 0, pixel);
       for (let i = 0; i < MAX_BENDERS; i++)
         ub.updateFloat4(`grassBender${i}`, benders[i * 4], benders[i * 4 + 1], benders[i * 4 + 2], benders[i * 4 + 3]);
       return;
@@ -98,16 +155,36 @@ export class GrassWindPlugin extends MaterialPluginBase {
     if (!effect) return;
     effect.setFloat('grassTime', time);
     effect.setArray4('grassBenders', Array.from(benders));
+    if (this.field) effect.setFloat4('grassView', eye?.x ?? 0, eye?.y ?? 0, eye?.z ?? 0, pixel);
   }
 
   getCustomCode(shaderType: string, shaderLanguage = ShaderLanguage.GLSL): { [point: string]: string } | null {
     if (shaderType !== 'vertex') return null;
+    const { full, end, share, edge } = FIELD_FADE;
+    const f = (n: number) => n.toFixed(4);
+    // Distância em que este tufo troca de molde (sorteada pelo rank, para a troca não sair em linha).
+    const lodAt = (rank: string) => `${f(FIELD_LOD_SWITCH.at)} + (fract(${rank} * 37.0) - 0.5) * ${f(FIELD_LOD_SWITCH.band)}`;
+    const lodSide = (rank: string) =>
+      this.field === 'near' ? `step(gdist, ${lodAt(rank)})` : `step(${lodAt(rank)}, gdist)`;
     if (shaderLanguage === ShaderLanguage.WGSL) {
+      const field = this.field
+        ? `
+        let gdist: f32 = distance(groot, uniforms.grassView.xyz);
+        let gside: vec3f = mat3x3f(finalWorld[0].xyz, finalWorld[1].xyz, finalWorld[2].xyz) * vec3f(vertexInputs.grassSide.x, 0.0, vertexInputs.grassSide.y);
+        let gsw: f32 = length(gside);
+        if (gsw > 0.0) {
+          worldPos = vec4f(worldPos.xyz + gside * clamp(gdist * uniforms.grassView.w * ${f(FIELD_MIN_PX / 2)} / gsw - 1.0, 0.0, 6.0), worldPos.w);
+        }
+        let gkeep: f32 = mix(1.0, ${f(share)}, clamp((gdist - ${f(full)}) / ${f(end - full)}, 0.0, 1.0)) * (1.0 - smoothstep(${f(end - edge)}, ${f(end)}, gdist));
+        let gshow: f32 = clamp((gkeep - vertexInputs.grassRank) * 12.0, 0.0, 1.0) * ${lodSide('vertexInputs.grassRank')};
+        worldPos.y = groot.y + (worldPos.y - groot.y) * gshow;`
+        : '';
       return {
+        ...(this.field ? { CUSTOM_VERTEX_DEFINITIONS: 'attribute grassSide: vec2f;\nattribute grassRank: f32;' } : {}),
         CUSTOM_VERTEX_UPDATE_WORLDPOS: `
         var gw: f32 = clamp(vertexInputs.position.y / ${this.height.toFixed(3)}, 0.0, 1.0);
         gw = gw * gw * ${this.sway.toFixed(2)};
-        let groot: vec3f = finalWorld[3].xyz;
+        let groot: vec3f = finalWorld[3].xyz;${field}
         let gph: f32 = groot.x * 0.7 + groot.z * 0.5;
         worldPos.x += (sin(uniforms.grassTime * 1.7 + gph) * 0.07 + sin(uniforms.grassTime * 0.6 + groot.z * 0.3) * 0.05) * gw;
         worldPos.z += sin(uniforms.grassTime * 1.3 + gph * 1.3) * 0.04 * gw;
@@ -124,13 +201,30 @@ export class GrassWindPlugin extends MaterialPluginBase {
       `,
       };
     }
+    const field = this.field
+      ? `
+        float gdist = distance(groot, grassView.xyz);
+        vec3 gside = mat3(finalWorld) * vec3(grassSide.x, 0.0, grassSide.y);
+        float gsw = length(gside);
+        if (gsw > 0.0) worldPos.xyz += gside * clamp(gdist * grassView.w * ${f(FIELD_MIN_PX / 2)} / gsw - 1.0, 0.0, 6.0);
+        float gkeep = mix(1.0, ${f(share)}, clamp((gdist - ${f(full)}) / ${f(end - full)}, 0.0, 1.0)) * (1.0 - smoothstep(${f(end - edge)}, ${f(end)}, gdist));
+        float gshow = clamp((gkeep - grassRank) * 12.0, 0.0, 1.0) * ${lodSide('grassRank')};
+        worldPos.y = groot.y + (worldPos.y - groot.y) * gshow;`
+      : '';
     return {
       CUSTOM_VERTEX_DEFINITIONS: `uniform float grassTime;
-uniform vec4 grassBenders[${MAX_BENDERS}];`,
+uniform vec4 grassBenders[${MAX_BENDERS}];${
+        this.field
+          ? `
+uniform vec4 grassView;
+attribute vec2 grassSide;
+attribute float grassRank;`
+          : ''
+      }`,
       CUSTOM_VERTEX_UPDATE_WORLDPOS: `
         float gw = clamp(position.y / ${this.height.toFixed(3)}, 0.0, 1.0);
         gw = gw * gw * ${this.sway.toFixed(2)};
-        vec3 groot = finalWorld[3].xyz;
+        vec3 groot = finalWorld[3].xyz;${field}
         float gph = groot.x * 0.7 + groot.z * 0.5;
         worldPos.x += (sin(grassTime * 1.7 + gph) * 0.07 + sin(grassTime * 0.6 + groot.z * 0.3) * 0.05) * gw;
         worldPos.z += sin(grassTime * 1.3 + gph * 1.3) * 0.04 * gw;
@@ -148,11 +242,11 @@ uniform vec4 grassBenders[${MAX_BENDERS}];`,
 
 /** Gramado: altura (m) da lâmina mais alta e raio (m) do tufo. */
 const FIELD_HEIGHT = 0.3;
-const FIELD_RADIUS = 0.24;
+export const FIELD_RADIUS = 0.36;
 /** Lâminas por tufo e metade da largura (m) da base: de perto, muitas e finíssimas; ao longe, poucas e mais largas. */
 const FIELD_LOD = {
-  near: { blades: 90, half: 0.0022 },
-  far: { blades: 24, half: 0.0075 },
+  near: { blades: 130, half: 0.0022 },
+  far: { blades: 36, half: 0.0075 },
 } as const;
 
 /**
@@ -170,6 +264,7 @@ export function grassFieldProto(scene: Scene, lod: keyof typeof FIELD_LOD): Mesh
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
+  const sides: number[] = [];
   for (let i = 0; i < blades; i++) {
     const a = rng() * Math.PI * 2;
     const r = Math.sqrt(rng()) * FIELD_RADIUS;
@@ -185,6 +280,7 @@ export function grassFieldProto(scene: Scene, lod: keyof typeof FIELD_LOD): Mesh
     const tint = 0.72 + rng() * 0.5;
     const base = positions.length / 3;
     positions.push(ox - wx, 0, oz - wz, ox + wx, 0, oz + wz, ox + Math.cos(la) * lean, h, oz + Math.sin(la) * lean);
+    sides.push(-wx, -wz, wx, wz, 0, 0); // meia largura da base: o shader alarga a lâmina ao longe
     const dark = [0.05 * tint, 0.17 * tint, 0.02 * tint, 1];
     colors.push(...dark, ...dark, 0.36 * tint, 0.64 * tint, 0.1 * tint, 1);
     indices.push(base, base + 1, base + 2);
@@ -195,15 +291,17 @@ export function grassFieldProto(scene: Scene, lod: keyof typeof FIELD_LOD): Mesh
   data.colors = colors;
   data.normals = positions.map((_, n) => (n % 3 === 1 ? 1 : 0)); // luz vinda de cima, como no chão
   data.applyToMesh(proto);
-  let mat = scene.getMaterialByName('gramado') as PBRMaterial | null;
+  proto.setVerticesData('grassSide', sides, false, 2);
+  const matName = lod === 'near' ? 'gramado' : 'gramado-longe';
+  let mat = scene.getMaterialByName(matName) as PBRMaterial | null;
   if (!mat) {
-    mat = new PBRMaterial('gramado', scene);
+    mat = new PBRMaterial(matName, scene);
     mat.albedoColor = new Color3(1, 1, 1);
     mat.backFaceCulling = false;
     mat.metallic = 0;
     mat.roughness = 1;
     mat.maxSimultaneousLights = 2;
-    new GrassWindPlugin(mat, FIELD_HEIGHT, 0.6);
+    new GrassWindPlugin(mat, FIELD_HEIGHT, 0.6, lod);
   }
   proto.material = mat;
   proto.isPickable = false;

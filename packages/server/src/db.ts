@@ -3,52 +3,21 @@
 // Se o banco não estiver acessível, o mercador fica desativado mas o resto do jogo continua.
 
 import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
-import { STARTING_PEPITAS, type LayerCustomData, type ShopCatalogItem } from '@ambar/shared';
+import { ITEMS, STARTING_PEPITAS, type ItemKey, type LayerCustomData, type ShopCatalogItem } from '@ambar/shared';
 
-const CATALOG: ShopCatalogItem[] = [
-  {
-    key: 'wood',
-    name: 'Madeira',
-    description: 'Tronco cortado com machado. Serve para construir.',
-    buyPrice: 20,
-    sellPrice: 8,
-  },
-  {
-    key: 'amber_shard',
-    name: 'Fragmento de Âmbar',
-    description: 'Pedaço bruto de âmbar, ainda quente ao toque.',
-    buyPrice: 40,
-    sellPrice: 22,
-  },
-  {
-    key: 'energy_tonic',
-    name: 'Tônico de Energia',
-    description: 'Um gole restaura energia em combate.',
-    buyPrice: 25,
-    sellPrice: 12,
-  },
-  {
-    key: 'fungal_spore',
-    name: 'Esporo Fúngico',
-    description: 'Colhido nas Grutas de Fungos. Os xamãs pagam bem por eles.',
-    buyPrice: 10,
-    sellPrice: 4,
-  },
-  {
-    key: 'bone_fragment',
-    name: 'Fragmento de Osso',
-    description: 'Resto de uma criatura do arquipélago. Serve de isca ou material.',
-    buyPrice: 15,
-    sellPrice: 7,
-  },
-  {
-    key: 'cave_pearl',
-    name: 'Pérola da Caverna',
-    description: 'Rara e muito cobiçada pelos mercadores de todas as camadas.',
-    buyPrice: 90,
-    sellPrice: 55,
-  },
-];
+/** Preços do mercador; nome e descrição vêm do catálogo de itens (`ITEMS` no shared). */
+const PRICES: Partial<Record<ItemKey, { buyPrice: number; sellPrice: number }>> = {
+  wood: { buyPrice: 20, sellPrice: 8 },
+  amber_shard: { buyPrice: 40, sellPrice: 22 },
+  energy_tonic: { buyPrice: 25, sellPrice: 12 },
+  fungal_spore: { buyPrice: 10, sellPrice: 4 },
+  bone_fragment: { buyPrice: 15, sellPrice: 7 },
+  cave_pearl: { buyPrice: 90, sellPrice: 55 },
+};
+
+const CATALOG: ShopCatalogItem[] = Object.entries(PRICES).flatMap(([key, price]) =>
+  price ? [{ key, name: ITEMS[key as ItemKey].name, description: ITEMS[key as ItemKey].description, ...price }] : [],
+);
 
 let pool: Pool | null = null;
 
@@ -416,11 +385,6 @@ export async function addPepitas(playerName: string, amount: number): Promise<nu
   await ensureWallet(playerName);
   await pool.query('UPDATE player_wallet SET pepitas = pepitas + ? WHERE player_name = ?', [amount, playerName]);
   return ensureWallet(playerName);
-}
-
-/** Nome para exibir de um item (a própria chave se não estiver no catálogo). */
-export function itemName(key: string): string {
-  return findCatalogItem(key)?.name ?? key;
 }
 
 /** Soma `quantity` unidades de um item ao inventário do jogador. */

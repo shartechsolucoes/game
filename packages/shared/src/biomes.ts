@@ -2,6 +2,7 @@
 // referência desenhado: scripts/gerar-camada1.mjs grava a grade layer1-biomes.json (um caractere por célula: c campos,
 // f floresta, d deserto, n neve, v vulcão), e aqui ela é amaciada e tem a borda entortada por ruído.
 // Usado pelo shader do terreno (textura de pesos), pelo minimapa e por scripts/biomas-camada1.ts (relevo de cada bioma).
+// `lava` no mesmo arquivo: máscara de 4 m (1 = lava) que o shader pinta e acende; só visual.
 
 import gridRaw from './layer1-biomes.json' with { type: 'json' };
 
@@ -95,6 +96,19 @@ export function biomeWeights(x: number, z: number): BiomeWeights {
     w[id] = (g[k] * (1 - a) + g[k + 1] * a) * (1 - b) + (g[k + cols] * (1 - a) + g[k + cols + 1] * a) * b;
   });
   return w;
+}
+
+/** Máscara da lava (grade própria, 1 caractere por célula: 1 = lava), gravada por scripts/gerar-camada1.mjs. */
+const lavaRaw = (gridRaw as { lava?: { minX: number; minZ: number; cell: number; cols: number; rows: number; data: string } })
+  .lava;
+
+/** 1 onde o chão da Camada 1 é lava (só visual), 0 fora; vizinho mais próximo. */
+export function lavaAt(x: number, z: number): number {
+  if (!lavaRaw) return 0;
+  const i = Math.round((x - lavaRaw.minX) / lavaRaw.cell);
+  const j = Math.round((z - lavaRaw.minZ) / lavaRaw.cell);
+  if (i < 0 || j < 0 || i >= lavaRaw.cols || j >= lavaRaw.rows) return 0;
+  return lavaRaw.data.charCodeAt(j * lavaRaw.cols + i) === 49 ? 1 : 0;
 }
 
 /** Bioma dominante em (x, z). */

@@ -5,48 +5,69 @@
 // Inclinação: cada ponto sobe na imagem `INCLINA` × a altura acima do mar. Os dados da imagem (retângulo no mundo e
 // inclinação) vão em packages/client/src/ui/layer1-mapa.json, que o LayerMap usa para pôr os marcadores no lugar.
 //
-// Padrão: o minimapa é a própria imagem de referência do usuário (assets-src/mapa/referencia-camada1.webp), ampliada
-// e alinhada ao mundo pelo que o gerador gravou em `gerado` (escala e pixel do nascimento), sem inclinação. A pintura
-// do relevo só roda com --pintado.
+// Padrão: o minimapa tem as cores do jogo (scripts/mapa-cores-jogo.ts: a conta do shader do terreno vista de cima,
+// sem inclinação), para bater com o que o jogador vê. Com --modelo volta a ser a cor do modelo da ilha vista de cima
+// (assets-src/mapa/cor-camada1.webp, alinhada pela caixa `gerado.cor`, com a água do jogo por cima); com --pintado, a
+// pintura inclinada do relevo.
 //
 // Uso (depois de gerar-camada1.mjs): npx tsx scripts/pintar-mapa-camada1.ts
+//                                    npx tsx scripts/pintar-mapa-camada1.ts --modelo
 //                                    npx tsx scripts/pintar-mapa-camada1.ts --pintado [saida.png]
 
 import sharp from 'sharp';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BIOME_IDS, biomeMap, biomeNoise } from '@ambar/shared';
+import { createHash } from 'node:crypto';
+import { BIOME_IDS, biomeMap, biomeNoise, buildLayout, groundHeight, seaWaterOf } from '@ambar/shared';
 import { lerAlturas } from './layer1-dados.mjs';
+import { pintarCoresDoJogo } from './mapa-cores-jogo.ts';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SAIDA = join(RAIZ, 'packages', 'client', 'public', 'assets', 'camada1', 'mapa.webp');
 const DADOS = join(RAIZ, 'packages', 'client', 'src', 'ui', 'layer1-mapa.json');
 
-if (process.argv[2] !== '--pintado') {
-  const hm0 = JSON.parse(await readFile(join(RAIZ, 'packages', 'shared', 'src', 'layer1-height.json'), 'utf8'));
-  const g = hm0.gerado as { imagem: string; escala: number; nascimento: { x: number; y: number } } | undefined;
-  if (!g?.nascimento) throw new Error('O mapa de alturas não diz de que imagem saiu: rode gerar-camada1.mjs antes.');
-  const ref = sharp(join(RAIZ, g.imagem));
-  const { width = 0, height = 0 } = await ref.metadata();
+/** Grava a imagem e os dados dela, com a versão no endereço (o cache do navegador e do Nginx não mostra a antiga). */
+async function gravar(
+  webp: Buffer,
+  caixa: { minX: number; maxZ: number; widthM: number; heightM: number },
+  seaLevel: number,
+): Promise<void> {
   await mkdir(dirname(SAIDA), { recursive: true });
-  await ref
-    .resize(width * 3, height * 3, { kernel: 'lanczos3' })
-    .webp({ quality: 90 })
-    .toFile(SAIDA);
+  await writeFile(SAIDA, webp);
+  const versao = createHash('sha1').update(webp).digest('hex').slice(0, 10);
+  const { minX, maxZ, widthM, heightM } = caixa;
   await writeFile(
     DADOS,
-    JSON.stringify({
-      src: '/assets/camada1/mapa.webp',
-      minX: -g.nascimento.x * g.escala,
-      maxZ: g.nascimento.y * g.escala,
-      widthM: width * g.escala,
-      heightM: height * g.escala,
-      tilt: 0,
-      seaLevel: hm0.seaLevel,
-    }) + '\n',
+    JSON.stringify({ src: `/assets/camada1/mapa.webp?v=${versao}`, minX, maxZ, widthM, heightM, tilt: 0, seaLevel }) +
+      '\n',
   );
-  console.log(`Minimapa = imagem de referência ${g.imagem} (${width * 3} x ${height * 3}) em ${SAIDA}.`);
+}
+
+if (!process.argv[2]) {
+  const m = pintarCoresDoJogo();
+  const webp = await sharp(m.px, { raw: { width: m.width, height: m.height, channels: 3 } })
+    .webp({ quality: 88 })
+    .toBuffer();
+  await gravar(webp, m, m.seaLevel);
+  console.log(`Minimapa com as cores do jogo (${m.width} x ${m.height}) em ${SAIDA}.`);
+  process.exit(0);
+}
+
+if (process.argv[2] === '--modelo') {
+  const hm0 = JSON.parse(await readFile(join(RAIZ, 'packages', 'shared', 'src', 'layer1-height.json'), 'utf8'));
+  type Caixa = { imagem: string; minX: number; maxZ: number; widthM: number; heightM: number };
+  const g = hm0.gerado as { cor?: Caixa } | undefined;
+  if (!g?.cor) throw new Error('O mapa de alturas não diz de que modelo saiu: rode gerar-camada1.mjs antes.');
+  const { data: px, info } = await sharp(join(RAIZ, g.cor.imagem))
+    .flatten({ background: '#1d6fae' })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  aguaDoJogo(px, width, height, channels, g.cor);
+  const webp = await sharp(px, { raw: { width, height, channels } }).webp({ quality: 90 }).toBuffer();
+  await gravar(webp, g.cor, hm0.seaLevel);
+  console.log(`Minimapa = cor do modelo ${g.cor.imagem} (${width} x ${height}) em ${SAIDA}.`);
   process.exit(0);
 }
 
@@ -288,8 +309,7 @@ function landColor(x: number, z: number, y: number, gx: number, gz: number, k: n
     // em volta, no alto) e rachaduras no planalto perto da bacia.
     const lago = smooth(10, 7, y + fine * 2) * (1 - smooth(0.3, 0.6, slope));
     const cratera = y > 12 ? smooth(2, 5, b16[k] - top[k] + fine * 2) : 0;
-    const fenda =
-      smooth(0.1, 0.02, tv.edge + fine * 0.08) * smooth(0.06, 0.16, n3(x / 70 + 20, z / 70 - 11, 3) + 0.05);
+    const fenda = smooth(0.1, 0.02, tv.edge + fine * 0.08) * smooth(0.06, 0.16, n3(x / 70 + 20, z / 70 - 11, 3) + 0.05);
     const lv = Math.max(lago, cratera, fenda * smooth(20, 12, y)) * smooth(0.4, 0.8, vulcao);
     c = mix(c, mix(LAVA, LAVA_HOT, lv * lv * (0.6 + fine)), lv);
     if (lv > 0.35) return c;
@@ -410,3 +430,85 @@ await writeFile(
   }) + '\n',
 );
 console.log(`Mapa ilustrado ${W} x ${H} em ${SAIDA} (norte até z = ${maxZ.toFixed(0)}).`);
+
+/**
+ * A água do minimapa é a do jogo, não a pintura do modelo: o gerador transforma em mar o rio cinza do oeste, o
+ * redemoinho e as peças azuladas soltas, e enche os vales fechados. Onde o jogo tem água (mar e vales cheios do mapa
+ * sem edições) e a imagem não é azul, pinta a água pela fundura, com a beira suavizada.
+ */
+function aguaDoJogo(
+  px: Buffer,
+  width: number,
+  height: number,
+  channels: number,
+  caixa: { minX: number; maxZ: number; widthM: number; heightM: number },
+): void {
+  const level = buildLayout(1);
+  const hm = level.heightmap!;
+  const sw = seaWaterOf(level)!;
+  const { cols, rows, cell } = hm;
+  /** Fundura (m) no ponto da grade, 0 no seco. */
+  const fund = (i: number, j: number) => {
+    if (i < 0 || j < 0 || i >= cols || j >= rows) return 3;
+    const v = sw[j * cols + i];
+    if (Number.isNaN(v)) return 0;
+    return Math.max(0, v - groundHeight(level, hm.minX + i * cell, hm.minZ + j * cell));
+  };
+  /** Cor pela fundura (m): o raso da costa claro como a lâmina do jogo (até ~6 m), o fundo no azul do mar do modelo. */
+  const TONS: [number, number, number, number][] = [
+    [0, 0x86, 0xd6, 0xd6],
+    [2, 0x52, 0xb6, 0xd0],
+    [6, 0x2a, 0x86, 0xc0],
+    [12, 0x1d, 0x6f, 0xae],
+  ];
+  const cor = (d: number): [number, number, number] => {
+    let n = 1;
+    while (n < TONS.length - 1 && d > TONS[n][0]) n++;
+    const [d0, ...c0] = TONS[n - 1];
+    const [d1, ...c1] = TONS[n];
+    const t = Math.min(1, Math.max(0, (d - d0) / (d1 - d0)));
+    return [0, 1, 2].map((q) => c0[q] + (c1[q] - c0[q]) * t) as [number, number, number];
+  };
+  const MAR = TONS[TONS.length - 1].slice(1);
+  let trocados = 0;
+  for (let v = 0; v < height; v++)
+    for (let u = 0; u < width; u++) {
+      const x = caixa.minX + ((u + 0.5) / width) * caixa.widthM;
+      const z = caixa.maxZ - ((v + 0.5) / height) * caixa.heightM;
+      const fi = (x - hm.minX) / cell;
+      const fj = (z - hm.minZ) / cell;
+      const i = Math.floor(fi);
+      const j = Math.floor(fj);
+      const a = fi - i;
+      const b = fj - j;
+      const d00 = fund(i, j);
+      const d10 = fund(i + 1, j);
+      const d01 = fund(i, j + 1);
+      const d11 = fund(i + 1, j + 1);
+      // Molhado de 0 a 1 (bilinear), para a margem não sair em escada.
+      const w =
+        ((d00 > 0 ? 1 : 0) * (1 - a) + (d10 > 0 ? 1 : 0) * a) * (1 - b) +
+        ((d01 > 0 ? 1 : 0) * (1 - a) + (d11 > 0 ? 1 : 0) * a) * b;
+      if (w <= 0) continue;
+      const p = (v * width + u) * channels;
+      const r = px[p];
+      const g = px[p + 1];
+      const bl = px[p + 2];
+      const d = (d00 * (1 - a) + d10 * a) * (1 - b) + (d01 * (1 - a) + d11 * a) * b;
+      // Só fica a pintura do modelo na espuma e nas poças da beira (azul claro, raso). O resto (o mar liso do modelo,
+      // o redemoinho e as ondas soltas, que no jogo são mar) ganha a cor do jogo pela fundura.
+      const azul = bl > r + 30 && bl >= g - 10;
+      const aberto = !azul || d > 2.5 || Math.hypot(r - MAR[0], g - MAR[1], bl - MAR[2]) < 30;
+      if (!aberto) continue;
+      const c = cor(d / Math.max(w, 0.01));
+      // Um pouco da pintura por baixo dá textura; a beira mistura com a terra.
+      const k = Math.min(1, w * 1.6);
+      const lum = azul || d > 2.5 ? 1 : (r + g + bl) / 3 / 128;
+      for (let q = 0; q < 3; q++) {
+        const agua = c[q] * (0.85 + 0.15 * lum);
+        px[p + q] = Math.round(px[p + q] + (agua - px[p + q]) * k);
+      }
+      trocados++;
+    }
+  console.log(`Água do jogo pintada em ${trocados} pixels.`);
+}

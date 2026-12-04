@@ -312,6 +312,10 @@ export interface InventoryEntry {
   quantity: number;
 }
 
+/** Inventário do jogador, enviado pelo servidor (dono do inventário) ao pedir e a cada mudança. */
 export interface InventoryState {
+  /** Itens na ordem do catálogo (`ITEMS`), um por tipo; a grade divide em pilhas. */
   items: InventoryEntry[];
+  /** Saldo da carteira (moeda, fora da grade). */
+  pepitas: number;
 }

@@ -37,6 +37,9 @@ import {
   inVoxelRegion,
   SMOOTH_BAND,
   VOLUME_STEP,
+  TRAIL_ROAD_SLOPE,
+  trailRoadProfile,
+  trailRoadStrokes,
   LAYER2_TERRAIN,
   PICKUPS,
   PICKUP_KINDS,
@@ -83,8 +86,9 @@ import { addPieceInstance, addTunnelModule } from './Pieces.ts';
 import { addPillarInstance } from './Pillar.ts';
 import { refreshReliefGround } from './Relief.ts';
 import { refreshSpringCaves } from './Props.ts';
-import { refreshTrails } from './Trails.ts';
+import { ROAD_PREFIX, refreshTrails } from './Trails.ts';
 import { authHeaders, serverUrl } from '../net/Network.ts';
+import { StoneTools } from './StoneTools.ts';
 
 /** Altura (m) em que a ilha flutuante nasce. */
 const ISLAND_HEIGHT = 4;
@@ -97,6 +101,9 @@ const SAVE_RETRIES = 30;
 const SAVE_RETRY_MS = 2000;
 const MIN_SIZE = 0.25;
 const MAX_SIZE = 4;
+
+/** Passos guardados para o Ctrl+Z do editor. */
+const UNDO_LIMIT = 100;
 
 export type EditorTool =
   | 'rock'
@@ -132,7 +139,9 @@ export type EditorTool =
   | 'creature'
   | 'portal'
   | 'prop'
-  | 'light';
+  | 'light'
+  | 'bridge'
+  | 'stoneStairs';
 
 /** Pincéis de superfície e o tipo gravado no mapa de alturas. */
 const PAINT_TOOLS: Partial<Record<EditorTool, { kind: string; label: string; color: Color3 }>> = {
@@ -235,6 +244,8 @@ interface PlacedItem {
   delta?: number;
   /** Tipo do coletável (chave do item entregue no inventário); no portal, a camada de destino ("1", "2" ou "3"). */
   kind?: string;
+  /** Obra de pedra (ponte ou escada) de que a pincelada faz parte: o clique direito remove a obra inteira. */
+  group?: string;
   /** Visual criado pelo editor (só nos itens novos; os que já existiam são desenhados pelo nível). */
   mesh?: TransformNode;
 }
@@ -275,8 +286,19 @@ export class Editor {
   private lastPaint: { x: number; z: number } | null = null;
   /** Id da trilha da passada atual (ferramenta Trilha): cada vez que se segura o botão começa uma trilha nova. */
   private trailId = '';
+  /** Trilha de terra ou estrada de pedra (mesma ferramenta, id da passada diferente). */
+  private trailStyle: 'dirt' | 'stone' = 'dirt';
+  /**
+   * Estrada da Trilha (Camada 1): ao soltar o botão, a passada esculpe o relevo numa pista plana de lado a lado, com a
+   * subida limitada (trailRoad.ts). `width` = largura total (m) no tamanho 1; a roda do mouse multiplica.
+   */
+  private trailRoad = { carve: true, width: TRAIL_HALF_WIDTH * 2, slope: TRAIL_ROAD_SLOPE };
 
   private items: PlacedItem[] = [];
+  /** Ctrl+Z: cada entrada é o que um clique (ou uma passada segurando o botão) colocou. */
+  private undoStack: PlacedItem[][] = [];
+  /** O próximo item colocado abre um passo novo de desfazer (vira true ao soltar o botão). */
+  private undoNewStep = true;
   private cursor: Mesh;
   private cursorVisible = false;
   /** Prévia do item da ferramenta atual, que segue a mira. */
@@ -288,6 +310,8 @@ export class Editor {
   /** Destaque ligado/desligado (tecla H). */
   highlightOn = true;
   private loading = new Set<string>();
+  /** Ponte de pedra e Escada de pedra (pontas/caminho, prévia, opções e conferência da travessia). */
+  readonly stone: StoneTools;
 
   constructor(
     private scene: Scene,
@@ -296,6 +320,7 @@ export class Editor {
     private onStatus: (text: string) => void,
   ) {
     this.portalTarget = PORTAL_LAYERS.find((l) => l !== layerId) ?? 1;
+    this.stone = new StoneTools(scene, level, onStatus);
     this.cursor = MeshBuilder.CreateSphere('editor-cursor', { diameter: 0.4 }, scene);
     const mat = new StandardMaterial('editor-cursor-mat', scene);
     mat.emissiveColor = new Color3(1, 1, 0.3);
@@ -361,6 +386,7 @@ export class Editor {
         height: d.height,
         yaw: d.yaw,
         delta: d.delta,
+        group: d.group,
       });
     for (const p of level.pieces ?? []) {
       const tool = (Object.keys(PIECE_TOOLS) as EditorTool[]).find((t) => PIECE_TOOLS[t]!.kind === p.kind);
@@ -777,7 +803,7 @@ export class Editor {
     if (PAINT_TOOLS[tool])
       return { radius: Math.max(1.2, 3 * k), kind: tool === 'createGround' ? this.groundKind : PAINT_TOOLS[tool].kind };
     if (tool === 'path' || tool === 'steps') return { scale: k, yaw: this.currentYaw() };
-    if (tool === 'trail') return { radius: Math.round(TRAIL_HALF_WIDTH * k * 100) / 100, kind: this.trailId };
+    if (tool === 'trail') return { radius: Math.round((this.trailRoad.width / 2) * k * 100) / 100, kind: this.trailId };
     if (tool === 'island') return { scale: 1.5 * k, yaw: this.currentYaw(), y: ISLAND_HEIGHT };
     if (tool === 'tree') return { scale: k, yaw: this.currentYaw(), kind: this.treeKind };
     if (tool === 'pickup') return { kind: this.pickupKind, size: this.pickupSize };
@@ -788,12 +814,62 @@ export class Editor {
     return { scale: k };
   }
 
+  /** Estilo da próxima passada da ferramenta Trilha (o botão Estrada de pedras usa 'stone'). */
+  setTrailStyle(style: 'dirt' | 'stone') {
+    this.trailStyle = style;
+  }
+
+  /** Opções da estrada da Trilha (painel do editor): esculpir ou não, largura total (m) e subida máxima (m por m). */
+  setTrailRoad(opts: Partial<{ carve: boolean; width: number; slope: number }>) {
+    Object.assign(this.trailRoad, opts);
+  }
+
+  get trailRoadOptions() {
+    return { ...this.trailRoad };
+  }
+
+  /**
+   * Fim de uma passada da Trilha na Camada 1: transforma a faixa numa estrada (pinceladas `ramp` no fim de `dug`),
+   * no mesmo passo de desfazer dos pontos da trilha e num pedido só ao servidor (um backup).
+   */
+  private carveTrail() {
+    if (this.layerId !== 1 || !this.trailRoad.carve) return;
+    const pts = this.items.filter((i) => i.tool === 'trail' && i.kind === this.trailId);
+    if (pts.length < 2) return;
+    const halfWidth = pts[0].radius ?? TRAIL_HALF_WIDTH;
+    const opts = { halfWidth, maxSlope: this.trailRoad.slope };
+    const strokes = trailRoadStrokes(this.level, pts, opts);
+    if (!strokes.length) return;
+    // Morro mais íngreme que a subida escolhida: a pista fica abaixo (ou acima) dele no fim; avisa para fazer zigue-zague.
+    const prof = trailRoadProfile(this.level, pts, opts);
+    const gap = prof.ground[prof.ground.length - 1] - prof.road[prof.road.length - 1];
+    const step = this.undoStack[this.undoStack.length - 1];
+    for (const d of strokes) {
+      const mesh = new TransformNode('dig-marker', this.scene);
+      mesh.position.set(d.x, d.y ?? 0, d.z);
+      const it: PlacedItem = { tool: 'dig', ...d, mesh };
+      this.items.push(it);
+      step?.push(it);
+    }
+    this.syncLevel();
+    refreshTrails(this.scene, this.level); // syncLevel desenha a faixa antes de aplicar os cortes novos
+    this.send('add', 'dig', strokes[0], strokes);
+    const pct = Math.round(this.trailRoad.slope * 100);
+    this.onStatus(
+      Math.abs(gap) > 3
+        ? `Estrada esculpida, mas o morro é mais íngreme que ${pct}%: a pista termina ${Math.abs(gap).toFixed(0)} m ${gap > 0 ? 'abaixo' : 'acima'} do chão. Faça zigue-zague ou aumente a subida máxima.`
+        : `Estrada esculpida (subida máxima ${pct}%). Ctrl+Z desfaz a passada.`,
+    );
+  }
+
   setTool(tool: EditorTool) {
     this.tool = tool;
     const painted = PAINT_TOOLS[tool]?.kind;
     if (painted && tool !== 'createGround' && tool !== 'removeGround') this.groundKind = painted;
     this.onStatus(`Ferramenta: ${this.toolName(tool)} · tamanho ${this.size}x`);
     this.ghostTool = null; // refaz a prévia no próximo quadro
+    if (tool === 'bridge' || tool === 'stoneStairs') this.stone.open(tool === 'bridge' ? 'bridge' : 'stairs');
+    else this.stone.cancel();
   }
 
   /** Modelo GLB do jogo (árvore, pilha de rochas), carregado só quando o editor precisa dele. */
@@ -995,6 +1071,19 @@ export class Editor {
       addTunnelModule(this.scene, root, alpha);
       return root;
     }
+    if (tool === 'bridge' || tool === 'stoneStairs') {
+      // Prévia na mira: um disco com a largura da obra (a prévia da obra inteira são as linhas de StoneTools).
+      if (ghost) {
+        const half = tool === 'bridge' ? this.stone.bridge.halfWidth : this.stone.stairs.halfWidth;
+        const disc = MeshBuilder.CreateDisc('editor-brush', { radius: half, tessellation: 32 }, this.scene);
+        disc.rotation.x = Math.PI / 2;
+        disc.position.y = 0.1;
+        disc.isPickable = false;
+        disc.material = solidMaterial(this.scene, 'brush-stone', Color3.Black(), new Color3(0.75, 0.72, 0.66), 0.4);
+        disc.parent = root;
+      }
+      return root;
+    }
     if (tool === 'trail') {
       // Prévia: um disco com a largura da trilha. Depois de colocada, quem desenha é refreshTrails (a faixa inteira).
       if (ghost) {
@@ -1112,6 +1201,9 @@ export class Editor {
       this.cursor.setEnabled(false);
       this.ghost?.setEnabled(false);
       this.highlight.setEnabled(false);
+      this.stone.cancel();
+    } else if (this.tool === 'bridge' || this.tool === 'stoneStairs') {
+      this.stone.open(this.tool === 'bridge' ? 'bridge' : 'stairs');
     }
     this.onStatus(this.active ? `Ferramenta: ${this.toolName(this.tool)} · tamanho ${this.size}x` : '');
     return this.active;
@@ -1204,6 +1296,8 @@ export class Editor {
     if (!this.painting) this.flattenY = Math.round(gy * 4) / 4; // a altura fica presa enquanto se arrasta
     this.updateHighlight(x, z);
     this.updateDigBall();
+    if (this.tool === 'bridge') this.stone.hover(x, z);
+    if (this.tool === 'stoneStairs' && this.painting) this.stone.extendPath(x, z);
     const vol = this.volumeTool();
     if (vol || this.tool === 'dig') {
       this.ghost?.setEnabled(false);
@@ -1322,9 +1416,12 @@ export class Editor {
 
   /** Começa/termina de pintar (botão esquerdo apertado/solto). */
   setPainting(on: boolean) {
+    if (!on && this.painting && this.tool === 'trail' && this.lastPaint) this.carveTrail();
     this.painting = on;
+    if (!on) this.undoNewStep = true;
     if (!on) this.lastDig = null;
     if (!on) this.lastPaint = null;
+    if (!on && this.tool === 'stoneStairs') this.stone.endPath(this.cursor.position.x, this.cursor.position.z);
   }
 
   /** Item colocado mais perto do ponto (até 3 m), ou null. */
@@ -1412,6 +1509,15 @@ export class Editor {
       this.onStatus(
         this.tool === 'light' ? 'Mire no teto ou no chão para colocar a luz.' : 'Mire no chão para colocar.',
       );
+      return;
+    }
+    if (this.tool === 'bridge' || this.tool === 'stoneStairs') {
+      if (this.layerId !== 1) {
+        this.onStatus('Ponte e escada de pedra só estão disponíveis na Camada 1.');
+        return;
+      }
+      if (this.tool === 'bridge') this.stone.clickBridge(this.cursor.position.x, this.cursor.position.z);
+      else if (!this.painting) this.stone.startPath(this.cursor.position.x, this.cursor.position.z);
       return;
     }
     if (
@@ -1503,7 +1609,8 @@ export class Editor {
       return;
     }
     // Trilha: o primeiro ponto da passada abre uma trilha nova; os seguintes, segurando o botão, emendam nela.
-    if (this.tool === 'trail' && !this.lastPaint) this.trailId = `t${Date.now().toString(36)}`;
+    if (this.tool === 'trail' && !this.lastPaint)
+      this.trailId = `${this.trailStyle === 'stone' ? ROAD_PREFIX : 't'}${Date.now().toString(36)}`;
     if (this.tool === 'grass' || this.tool === 'trail' || PAINT_TOOLS[this.tool] || SCULPT_TOOLS[this.tool])
       this.lastPaint = { x, z };
     // Tamanho padrão da ferramenta vezes o multiplicador escolhido (o nível usa os mesmos campos ao carregar).
@@ -1918,9 +2025,21 @@ export class Editor {
   }
 
   /** Manda uma operação (colocar/remover) ao servidor, que a aplica sobre o que já está salvo. */
-  private send(op: 'add' | 'remove', tool: EditorTool, item: Partial<PlacedItem>) {
-    const { x, z, radius, height, scale, y, yaw, delta, kind } = item;
-    const body = JSON.stringify({ op, tool, item: { x, z, radius, height, scale, y, yaw, delta, kind } });
+  private send(op: 'add' | 'remove', tool: EditorTool, item: Partial<PlacedItem>, batch?: Partial<PlacedItem>[]) {
+    const pick = ({ x, z, radius, height, scale, y, yaw, delta, kind, group }: Partial<PlacedItem>) => ({
+      group,
+      x,
+      z,
+      radius,
+      height,
+      scale,
+      y,
+      yaw,
+      delta,
+      kind,
+    });
+    if (op === 'add' && !batch) this.recordUndo(tool);
+    const body = JSON.stringify({ op, tool, item: pick(item), items: batch?.map(pick) });
     this.sending = this.sending.then(async () => {
       // Servidor reiniciando (modo watch, ~5 s) ou banco fora: tenta de novo por até ~1 min, na mesma ordem. Antes o
       // item ficava só na tela e sumia ao recarregar.
@@ -2017,6 +2136,11 @@ export class Editor {
     const it = this.selected;
     if (!it) return null;
     const actions: ItemMenu['actions'] = [];
+    if (it.group) {
+      const n = this.items.filter((i) => i.group === it.group).length;
+      const what = it.group.startsWith('ponte') ? 'Ponte de pedra' : 'Escada de pedra';
+      return { title: `${what} (${n} pinceladas)`, actions: [{ id: 'remove', label: `Remover a ${what.toLowerCase()}` }] };
+    }
     const brush =
       it.tool === 'raise' ||
       it.tool === 'lower' ||
@@ -2101,10 +2225,58 @@ export class Editor {
     return true;
   }
 
+  /** Guarda o item que acabou de entrar na lista no passo de desfazer atual. */
+  private recordUndo(tool: EditorTool) {
+    const last = this.items[this.items.length - 1];
+    if (!last || last.tool !== tool) return;
+    if (this.undoNewStep || !this.undoStack.length) {
+      this.undoStack.push([]);
+      if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+      this.undoNewStep = false;
+    }
+    this.undoStack[this.undoStack.length - 1].push(last);
+  }
+
+  /** Ctrl+Z: tira o que o último clique (ou a última passada) colocou, na tela e no banco. */
+  undo(): void {
+    let step = this.undoStack.pop();
+    // Itens já removidos pelo menu do botão direito não contam.
+    while (step && !(step = step.filter((i) => this.items.includes(i))).length) step = this.undoStack.pop();
+    if (!step?.length) {
+      this.onStatus('Nada para desfazer.');
+      return;
+    }
+    const gone = new Set(step);
+    for (const it of [...step].reverse()) {
+      it.mesh?.dispose();
+      this.removeSceneItem(it.tool, it.x, it.z, it.y, it.kind);
+    }
+    this.items = this.items.filter((i) => !gone.has(i));
+    this.selected = null;
+    this.ghostTool = null;
+    this.syncLevel();
+    // Um pedido por ferramenta (normalmente uma só), com a lista inteira: o servidor faz um backup só.
+    const byTool = new Map<EditorTool, PlacedItem[]>();
+    for (const it of step) byTool.set(it.tool, [...(byTool.get(it.tool) ?? []), it]);
+    for (const [tool, list] of byTool) this.send('remove', tool, list[0], list);
+    this.onStatus(`Desfeito (${step.length} ${step.length === 1 ? 'item' : 'itens'}). Total: ${this.items.length}`);
+  }
+
   /** Executa uma ação do menu no item escolhido. Devolve o menu atualizado, ou null se o item foi removido. */
   act(action: ItemAction): ItemMenu | null {
     const it = this.selected;
     if (!it) return null;
+    if (action === 'remove' && it.group) {
+      // Obra de pedra: sai inteira, num pedido só (um backup).
+      const all = this.items.filter((i) => i.group === it.group);
+      for (const i of all) i.mesh?.dispose();
+      this.items = this.items.filter((i) => i.group !== it.group);
+      this.selected = null;
+      this.syncLevel();
+      this.send('remove', 'dig', all[0], all);
+      this.onStatus(`Obra de pedra removida (${all.length} pinceladas).`);
+      return null;
+    }
     if (action === 'remove') {
       it.mesh?.dispose();
       this.removeSceneItem(it.tool, it.x, it.z, it.y, it.kind);
@@ -2166,6 +2338,51 @@ export class Editor {
     return this.itemMenu();
   }
 
+  /** Opções da ponte ou da escada de pedra (painel): refaz a prévia. */
+  setStoneOptions(patch: Parameters<StoneTools['setOptions']>[0]) {
+    this.stone.setOptions(patch);
+    this.ghostTool = null; // o disco da mira muda de largura
+  }
+
+  /** Cancela a obra de pedra em andamento (a ferramenta continua escolhida). */
+  cancelStone() {
+    if (!this.stone.busy) return;
+    const kind = this.tool === 'bridge' ? 'bridge' : 'stairs';
+    this.stone.cancel();
+    if (this.tool === 'bridge' || this.tool === 'stoneStairs') this.stone.open(kind);
+    this.onStatus('Obra de pedra cancelada.');
+  }
+
+  /**
+   * Grava a ponte ou a escada da prévia: as pinceladas entram no fim de `dug` com o mesmo `group`, num passo só de
+   * desfazer e num pedido só ao servidor (um backup).
+   */
+  confirmStone() {
+    const taken = this.stone.take();
+    if (!taken) {
+      this.onStatus('Nada para gravar: marque as pontas (ponte) ou arraste o caminho (escada) primeiro.');
+      return;
+    }
+    const { kind, plan } = taken;
+    const group = `${kind === 'bridge' ? 'ponte' : 'escada'}-${Date.now().toString(36)}`;
+    const step: PlacedItem[] = [];
+    for (const d of plan.dug) {
+      const mesh = new TransformNode('dig-marker', this.scene);
+      mesh.position.set(d.x, d.y ?? 0, d.z);
+      const it: PlacedItem = { tool: 'dig', ...d, group, mesh };
+      this.items.push(it);
+      step.push(it);
+    }
+    this.undoStack.push(step);
+    if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+    this.undoNewStep = true;
+    this.syncLevel();
+    this.send('add', 'dig', step[0], step);
+    this.onStatus(
+      `${kind === 'bridge' ? 'Ponte' : 'Escada'} de pedra gravada (${step.length} pinceladas). Ctrl+Z desfaz; clique direito nela remove.`,
+    );
+  }
+
   /** Tudo é salvo na hora (cada colocação/remoção); "S" só lembra disso. */
   save(): void {
     this.onStatus('Tudo é salvo automaticamente.');
@@ -2188,6 +2405,10 @@ function toolLabel(tool: EditorTool): string {
       return 'Caminho';
     case 'trail':
       return 'Trilha';
+    case 'bridge':
+      return 'Ponte de pedra';
+    case 'stoneStairs':
+      return 'Escada de pedra';
     case 'island':
       return 'Ilha flutuante';
     case 'steps':

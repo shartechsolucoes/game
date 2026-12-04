@@ -1,5 +1,15 @@
 {
- "etiquetas": {},
+ "etiquetas": {
+  "originais/Meshy_AI__tower_building_2_Gua_1120140637_texture.glb": [
+   "Torre"
+  ],
+  "originais/Meshy_AI_Ancient_Energy_Stone__1121021229_texture.glb": [
+   "Rocha"
+  ],
+  "originais/Meshy_AI_Crystal_Lantern_Tree_20260727_texture.glb": [
+   "Arvore das almas"
+  ]
+ },
  "tipos": {
   "com-base/arvore-retorcida.glb": "Planta",
   "Meshy_AI__1111001817_texture.glb": "Pedra",
@@ -53,7 +63,38 @@
   "originais/ponte-madeira.glb": "Construção",
   "originais/portal-runico.glb": "Construção",
   "originais/rocha-extra.glb": "Pedra",
-  "originais/Meshy_AI_ModularRiverCaveSourc_1121015452_image-to-3d-texture.glb": "Pedra"
+  "originais/Meshy_AI_ModularRiverCaveSourc_1121015452_image-to-3d-texture.glb": "Pedra",
+  "originais/Meshy_AI__tower_building_2_Gua_1120140637_texture.glb": "Construção",
+  "originais/Meshy_AI_A_large_shelf_like_b_1121021156_texture.glb": "Planta",
+  "originais/Meshy_AI_Ancient_Energy_Stone__1121021229_texture.glb": "Pedra",
+  "originais/Meshy_AI_Blossoming_Serenity_20261115_texture.glb": "Planta",
+  "originais/Meshy_AI_CohesiveFantasyPineTree3D_20261007_image-to-3d-texture.glb": "Planta",
+  "originais/Meshy_AI_Crystal_Lantern_Tree_20260727_texture.glb": "Planta",
+  "originais/Meshy_AI_Desert_Stone_Arch_20260904_texture.glb": "Pedra",
+  "originais/Meshy_AI_Emerald_Canopy_20260307_texture.glb": "Planta",
+  "originais/Meshy_AI_Emerald_Canopy_20260528_texture.glb": "Planta",
+  "originais/Meshy_AI_Emerald_Pine_Miniature_20260723_texture.glb": "Planta",
+  "originais/Meshy_AI_Glacial_Heart_20261114_texture.glb": "Pedra",
+  "originais/Meshy_AI_Lush_Green_Bushes_20261108_texture.glb": "Planta",
+  "originais/Meshy_AI_Golden_Oak_of_Acorns_20261116_texture.glb": "Planta",
+  "originais/Meshy_AI_Leafy_Oak_Tree_20261114_texture.glb": "Planta",
+  "originais/Meshy_AI_Mossy_Boulder_Mesh_20261101_texture.glb": "Pedra",
+  "originais/Meshy_AI_Pine_02_20260802_image-to-3d-texture.glb": "Planta",
+  "originais/Meshy_AI_Rocky_Outcrop_20261117_texture.glb": "Pedra",
+  "originais/Meshy_AI_sakura_tree_with_abundant_leaves_and_in_20260314_texture.glb": "Planta",
+  "originais/Meshy_AI_Silvervein_Outcrop_20260906_texture_remesh_tri.glb": "Pedra",
+  "originais/Meshy_AI_small_medieval_wooden_1120040949_texture.glb": "Construção",
+  "originais/Meshy_AI_Solitary_Palm_20261112_texture.glb": "Planta",
+  "originais/Meshy_AI_Stone_Slab_1121021213_texture.glb": "Construção",
+  "originais/Meshy_AI_Stone_Tile_Platform_20261104_texture.glb": "Construção",
+  "originais/Meshy_AI_Sunny_Timber_Bridge_20261108_texture.glb": "Construção",
+  "originais/Meshy_AI_Tall_Rock_Formation_Mesh_20261101_texture.glb": "Pedra",
+  "originais/Meshy_AI_The_Winding_Tree_20260307_texture.glb": "Planta",
+  "originais/Meshy_AI_Tiered_Rock_Mesh_20261101_texture.glb": "Pedra",
+  "originais/Meshy_AI_tree_log_20260903_image-to-3d-texture.glb": "Construção",
+  "originais/Meshy_AI_Verdant_Canopy_20261108_texture.glb": "Planta",
+  "originais/Meshy_AI_Verdant_Mesa_20261119_texture.glb": "Pedra",
+  "originais/Meshy_AI_苔原岩石_20260612_texture.glb": "Pedra"
  },
  "jogo": {
   "com-base/arvore-retorcida.glb": {
@@ -214,17 +255,20 @@
   "originais/cacto-dourado.glb": {
    "usar": true,
    "aba": "plants",
-   "solido": true
+   "solido": true,
+   "altura": 0.7
   },
   "originais/bloco-pedra.glb": {
    "usar": true,
    "aba": "blocks",
-   "solido": true
+   "solido": true,
+   "altura": 0.7
   },
   "originais/arvore-retorcida.glb": {
    "usar": true,
    "aba": "plants",
-   "solido": true
+   "solido": true,
+   "altura": 8.1
   },
   "originais/arbusto-redondo.glb": {
    "usar": true,
@@ -234,7 +278,8 @@
   "originais/ambar-cristais-antigo.glb": {
    "usar": true,
    "aba": "rocks",
-   "solido": true
+   "solido": true,
+   "altura": 3.4
   },
   "originais/ambar-cristais.glb": {
    "usar": true,
@@ -254,12 +299,14 @@
   "originais/arco-pedra.glb": {
    "usar": true,
    "aba": "build",
-   "solido": true
+   "solido": true,
+   "altura": 3.4
   },
   "originais/circulo-musgo.glb": {
    "usar": true,
    "aba": "build",
-   "solido": true
+   "solido": true,
+   "altura": 0.2
   },
   "originais/cogumelo-gigante.glb": {
    "usar": true,
@@ -318,6 +365,168 @@
    "solido": true
   },
   "originais/Meshy_AI_ModularRiverCaveSourc_1121015452_image-to-3d-texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI__tower_building_2_Gua_1120140637_texture.glb": {
+   "usar": true,
+   "aba": "terrain",
+   "solido": true,
+   "altura": 6.8
+  },
+  "originais/Meshy_AI_A_large_shelf_like_b_1121021156_texture.glb": {
+   "usar": true,
+   "aba": "plants",
+   "solido": true
+  },
+  "originais/Meshy_AI_Ancient_Energy_Stone__1121021229_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_Blossoming_Serenity_20261115_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_CohesiveFantasyPineTree3D_20261007_image-to-3d-texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Crystal_Lantern_Tree_20260727_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true,
+   "altura": 4.1
+  },
+  "originais/Meshy_AI_Desert_Stone_Arch_20260904_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_Emerald_Canopy_20260307_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Emerald_Canopy_20260528_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Emerald_Pine_Miniature_20260723_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true,
+   "altura": 10.1
+  },
+  "originais/Meshy_AI_Glacial_Heart_20261114_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_Lush_Green_Bushes_20261108_texture.glb": {
+   "usar": true,
+   "aba": "plants",
+   "solido": true
+  },
+  "originais/Meshy_AI_Golden_Oak_of_Acorns_20261116_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Leafy_Oak_Tree_20261114_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Mossy_Boulder_Mesh_20261101_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_Pine_02_20260802_image-to-3d-texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Rocky_Outcrop_20261117_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_sakura_tree_with_abundant_leaves_and_in_20260314_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Silvervein_Outcrop_20260906_texture_remesh_tri.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_small_medieval_wooden_1120040949_texture.glb": {
+   "usar": true,
+   "aba": "build",
+   "solido": true
+  },
+  "originais/Meshy_AI_Solitary_Palm_20261112_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Stone_Slab_1121021213_texture.glb": {
+   "usar": true,
+   "aba": "build",
+   "solido": true,
+   "altura": 0.2
+  },
+  "originais/Meshy_AI_Stone_Tile_Platform_20261104_texture.glb": {
+   "usar": true,
+   "aba": "build",
+   "solido": true,
+   "altura": 0.2
+  },
+  "originais/Meshy_AI_Sunny_Timber_Bridge_20261108_texture.glb": {
+   "usar": true,
+   "aba": "build",
+   "solido": true,
+   "altura": 2.7
+  },
+  "originais/Meshy_AI_Tall_Rock_Formation_Mesh_20261101_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_The_Winding_Tree_20260307_texture.glb": {
+   "usar": true,
+   "aba": "trees",
+   "solido": true
+  },
+  "originais/Meshy_AI_Tiered_Rock_Mesh_20261101_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_tree_log_20260903_image-to-3d-texture.glb": {
+   "usar": true,
+   "aba": "build",
+   "solido": true,
+   "altura": 0.7
+  },
+  "originais/Meshy_AI_Verdant_Canopy_20261108_texture.glb": {
+   "usar": true,
+   "aba": "plants",
+   "solido": true
+  },
+  "originais/Meshy_AI_Verdant_Mesa_20261119_texture.glb": {
+   "usar": true,
+   "aba": "rocks",
+   "solido": true
+  },
+  "originais/Meshy_AI_苔原岩石_20260612_texture.glb": {
    "usar": true,
    "aba": "rocks",
    "solido": true
@@ -389,7 +598,7 @@
     "attackCooldownMs": 1000,
     "comportamento": "reage"
    },
-   "Meshy_AI_ModularRiverCaveSourc_1121015452_image-to-3d-texture": {
+   "arco-pedra": {
     "maxHp": 100,
     "damage": 10,
     "speed": 2.4,
@@ -397,7 +606,7 @@
     "attackCooldownMs": 1000,
     "comportamento": "reage"
    },
-   "Meshy_AI_Miniature_Mountain_St_1121015507_texture": {
+   "arvore-retorcida": {
     "maxHp": 100,
     "damage": 10,
     "speed": 2.4,
@@ -405,7 +614,7 @@
     "attackCooldownMs": 1000,
     "comportamento": "reage"
    },
-   "Meshy_AI_Azure_Spiral_Tide_1120221905_texture": {
+   "bloco-pedra": {
     "maxHp": 100,
     "damage": 10,
     "speed": 2.4,
@@ -413,7 +622,159 @@
     "attackCooldownMs": 1000,
     "comportamento": "reage"
    },
-   "Meshy_AI_ModularRiverIslandTil_1120221841_image-to-3d-texture": {
+   "arbusto-denso": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "arbusto-redondo": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "cacto-dourado": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "cerejeira-bonsai": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_A_large_shelf_like_b_1121021156_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Blossoming_Serenity_20261115_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_CohesiveFantasyPineTree3D_20261007_image-to-3d-texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Crystal_Lantern_Tree_20260727_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Emerald_Canopy_20260307_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Emerald_Canopy_20260528_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Emerald_Pine_Miniature_20260723_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Golden_Oak_of_Acorns_20261116_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "circulo-musgo": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Stone_Tile_Platform_20261104_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Stone_Slab_1121021213_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_Sunny_Timber_Bridge_20261108_texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI_tree_log_20260903_image-to-3d-texture": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "escada-pedra": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "fogueira": {
+    "maxHp": 100,
+    "damage": 10,
+    "speed": 2.4,
+    "attackRange": 1.6,
+    "attackCooldownMs": 1000,
+    "comportamento": "reage"
+   },
+   "Meshy_AI__tower_building_2_Gua_1120140637_texture": {
     "maxHp": 100,
     "damage": 10,
     "speed": 2.4,

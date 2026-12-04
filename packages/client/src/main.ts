@@ -20,7 +20,7 @@ import { Editor, type EditorTool } from './game/Editor.ts';
 import { Effects } from './game/Effects.ts';
 import { SpellEffects } from './game/Spells.ts';
 import { Toolbar } from './ui/Toolbar.ts';
-import { InventoryPanel } from './ui/InventoryPanel.ts';
+import { InventoryPanel, type InventoryTab } from './ui/InventoryPanel.ts';
 import { buildLevel1, drawnFloorAt } from './game/Level1.ts';
 import { buildLevel2 } from './game/Level2.ts';
 import { WaterEffects } from './game/WaterEffects.ts';
@@ -33,6 +33,7 @@ import { RemoteCreatures } from './game/RemoteCreatures.ts';
 import { RemotePickups } from './game/RemotePickups.ts';
 import { RemotePlayers } from './game/RemotePlayers.ts';
 import { Network, authHeaders, authToken, serverUrl, type NetPlayer } from './net/Network.ts';
+import { StonePanel } from './ui/StonePanel.ts';
 import { EditorPanel } from './ui/EditorPanel.ts';
 import type { TreeKind } from './game/Trees.ts';
 import { Hud } from './ui/Hud.ts';
@@ -211,6 +212,8 @@ const pickups = new RemotePickups(scene);
 const net = new Network();
 const player = new PlayerController(canvas, camera, level, (locked) => hud.setLocked(locked), mageTemplate);
 if (import.meta.env.DEV) (window as unknown as { __player: PlayerController }).__player = player;
+// Em dev, `window.__net.teleport(x, z)` leva o administrador a um ponto (o mesmo do teletransporte pelo mapa).
+if (import.meta.env.DEV) (window as unknown as { __net: Network }).__net = net;
 if (initialLayerId === 1) player.visualFloor = drawnFloorAt; // pés no chão desenhado (só visual)
 const merchantChamber = level.rooms.find((c) => c.feature === 'merchant');
 
@@ -275,6 +278,13 @@ const closeToolMenu = () => {
   canvas.focus();
   lockPointer(canvas);
 };
+window.addEventListener('keyup', (e) => {
+  if (e.code !== 'AltLeft' && e.code !== 'AltRight') return;
+  if (!editor?.active || editorPanel.menuOpen || editorPanel.contextOpen) return;
+  e.preventDefault();
+  canvas.focus();
+  lockPointer(canvas);
+});
 const editorPanel = new EditorPanel((choice) => {
   if (choice && editor) {
     editor.setTool(choice.tool);
@@ -282,9 +292,15 @@ const editorPanel = new EditorPanel((choice) => {
     if (choice.kind && choice.tool === 'tree') editor.setTreeKind(choice.kind as TreeKind);
     if (choice.kind && choice.tool === 'prop') editor.setPropKind(choice.kind);
     if (choice.kind && choice.tool === 'creature') editor.setCreatureKind(choice.kind);
+    if (choice.tool === 'trail') editor.setTrailStyle(choice.kind === 'stone' ? 'stone' : 'dirt');
     if (choice.kind && choice.tool === 'pickup') editor.setPickupKind(choice.kind);
     if (choice.kind && choice.tool === 'portal') editor.setPortalTarget(Number(choice.kind));
     editorPanel.setActive(choice.tool, choice.kind);
+  }
+  // Escolha pelo menu de baixo: troca a ferramenta e deixa o cursor solto até soltar o Alt.
+  if (choice?.stay) {
+    editorPanel.closeMenu();
+    return;
   }
   closeToolMenu();
 });
@@ -292,19 +308,39 @@ const editorPanel = new EditorPanel((choice) => {
 editorPanel.setPaintAvailable(!!level.heightmap?.surface || initialLayerId === 1);
 const toolbar = new Toolbar(() => canvas.focus());
 let pickHintShown = false;
+let hammerHintShown = false;
 const closeInventory = () => {
   inventoryPanel.close();
   canvas.focus();
   lockPointer(canvas);
 };
-const inventoryPanel = new InventoryPanel(closeInventory);
+/** Abre a janela do inventário numa aba (Tab: itens; M: mapa). O mouse fica livre enquanto ela está aberta. */
+const openInventory = (tab: InventoryTab) => {
+  if (!joined || !selfAlive || editor?.active || shopOpen) return;
+  inventoryPanel.setPlayer(selfState);
+  inventoryPanel.open(tab);
+  net.getInventory();
+  document.exitPointerLock();
+};
+const inventoryPanel = new InventoryPanel(closeInventory, (open) => {
+  // Aba Mapa: o canvas do mapa do mundo vai para dentro do inventário; o HUD só desenha com o mapa "aberto".
+  if (open !== hud.worldMapOpen) hud.toggleWorldMap();
+});
 const effects = new Effects(scene, level);
 const spellFx = new SpellEffects(scene);
 if (import.meta.env.DEV) (window as unknown as { __effects: Effects }).__effects = effects;
 const editor = new Editor(scene, initialLayerId, level, (t) => editorPanel.setStatus(t));
+editorPanel.onTrailRoad = (opts) => editor.setTrailRoad(opts);
 // Só em dev: acesso ao editor pelo console, para medir e depurar.
 if (import.meta.env.DEV) (window as unknown as { __editor?: Editor }).__editor = editor;
 if (import.meta.env.DEV) (window as unknown as { __editor: Editor }).__editor = editor;
+// Painel da Ponte de pedra e da Escada de pedra (opções, prévia e Gravar).
+const stonePanel = new StonePanel(
+  (patch) => editor.setStoneOptions(patch),
+  () => editor.confirmStone(),
+  () => editor.cancelStone(),
+);
+editor.stone.onView = (view) => stonePanel.render(view);
 
 let joined = false;
 let selfAlive = true;
@@ -408,15 +444,20 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
   if (e.button !== 0 || !player.locked) return;
+  // Selecionar: mãos livres, o clique não age.
+  if (toolbar.current === 'select') return;
   const aim = player.getAim();
   // O clique esquerdo usa a ferramenta escolhida na barra.
   if (toolbar.current === 'rock') {
     net.sendThrow(aim.yaw, aim.pitch);
   } else if (toolbar.current === 'axe') {
     net.sendAttack(aim.yaw, aim.pitch, 'axe');
-  } else if (!pickHintShown) {
+  } else if (toolbar.current === 'pick' && !pickHintShown) {
     pickHintShown = true;
     hud.addKill('Picareta: ainda não há minérios no mapa para quebrar.');
+  } else if (toolbar.current === 'hammer' && !hammerHintShown) {
+    hammerHintShown = true;
+    hud.addKill('Martelo: a construção de vilas ainda não chegou.');
   }
   if (toolbar.current === 'rock') player.playAction('throw');
   else player.playAttack();
@@ -470,9 +511,10 @@ const EDITOR_TOOL_KEYS: Record<string, EditorTool> = {
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat) {
-    hud.toggleWorldMap();
-    // Com o mapa aberto o mouse precisa estar livre para clicar nele (senão o jogo prende o cursor).
-    if (hud.worldMapOpen) document.exitPointerLock();
+    // M abre a janela do inventário na aba Mapa (e fecha se já está nela).
+    if (inventoryPanel.isOpen && inventoryPanel.currentTab === 'map') closeInventory();
+    else if (inventoryPanel.isOpen) inventoryPanel.showTab('map');
+    else openInventory('map');
     return;
   }
   if (e.code === 'F10' || (e.code === 'Escape' && settingsMenu.isOpen)) {
@@ -497,14 +539,15 @@ window.addEventListener('keydown', (e) => {
     closeInventory();
     return;
   }
-  if (e.code === 'KeyI' && !e.repeat && joined && selfAlive && !editor?.active && !shopOpen) {
+  if (e.code === 'Tab') {
+    // Tab é do inventário: sem isso o navegador passa o foco para outro elemento.
+    e.preventDefault();
+    if (e.repeat) return;
     if (inventoryPanel.isOpen) {
       closeInventory();
-    } else {
-      inventoryPanel.open();
-      net.getInventory();
-      document.exitPointerLock();
+      return;
     }
+    openInventory('inventory');
     return;
   }
   if (e.code === 'F3') {
@@ -512,7 +555,10 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!isAdmin || !joined) return;
     const answer = window.prompt('Teletransporte (x, z em metros, ex.: -49, -372):', '');
-    const [x, z] = (answer ?? '').split(/[ ,;]+/).filter(Boolean).map(Number);
+    const [x, z] = (answer ?? '')
+      .split(/[ ,;]+/)
+      .filter(Boolean)
+      .map(Number);
     if (Number.isFinite(x) && Number.isFinite(z)) net.teleport(x, z);
     return;
   }
@@ -529,6 +575,17 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (editor?.active) {
+    if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      editor.undo();
+      return;
+    }
+    // Alt segurado solta o mouse para clicar no menu de baixo; ao soltar, volta a mirar.
+    if (e.code === 'AltLeft' || e.code === 'AltRight') {
+      e.preventDefault();
+      if (!e.repeat) document.exitPointerLock();
+      return;
+    }
     if (e.code === 'KeyQ') {
       if (editorPanel.menuOpen) {
         closeToolMenu();
@@ -545,6 +602,17 @@ window.addEventListener('keydown', (e) => {
     if (tool) {
       editor.setTool(tool);
       editorPanel.setActive(tool);
+      return;
+    }
+    // Ponte e escada de pedra: Enter grava a prévia, Backspace cancela.
+    if (e.code === 'Enter' && stonePanel.open) {
+      e.preventDefault();
+      editor.confirmStone();
+      return;
+    }
+    if (e.code === 'Backspace' && stonePanel.open) {
+      e.preventDefault();
+      editor.cancelStone();
       return;
     }
     if (e.code === 'KeyR') editor.rotate(e.shiftKey);
@@ -583,7 +651,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (!joined || !selfAlive || !player.locked) return;
-  if (/^Digit[456]$/.test(e.code) && toolbar.selectByKey(e.code.slice(-1))) return;
+  if (/^Digit[4-8]$/.test(e.code) && toolbar.selectByKey(e.code.slice(-1))) return;
   // Magias (Q, R, Z, X): só tenta quando a recarga acabou e há energia, para não tocar a animação à toa.
   const spell = SPELLS.find((s) => s.keyCode === e.code);
   if (spell) {
@@ -703,7 +771,10 @@ async function enterLayer(
   net.onInventory((s) => inventoryPanel.render(s));
   net.onPickup((e) => hud.addKill(`+${e.quantity} ${e.label}`));
   net.onQuest((q) => hud.setQuest(q));
-  net.onXp((x) => hud.setXp(x));
+  net.onXp((x) => {
+    hud.setXp(x);
+    inventoryPanel.setXp(x);
+  });
   net.onProjSpawn((e) => effects.spawnRock(e));
   net.onProjImpact((e) => void effects.rockImpact(e));
   net.onTreeHit((e) => effects.treeHit(e.x, e.z));

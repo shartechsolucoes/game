@@ -19,7 +19,7 @@ const BASE_SIZE = 200;
 /** Zoom máximo do mapa inteiro (1 = mapa todo visível). */
 const MAX_ZOOM = 6;
 
-/** Radar circular centrado no jogador e rotacionado com a visão: o topo é sempre a frente. */
+/** Radar quadrado centrado no jogador e rotacionado com a visão: o topo é sempre a frente. */
 export class Minimap {
   private ctx: CanvasRenderingContext2D;
   private size: number;
@@ -68,7 +68,8 @@ export class Minimap {
     ctx.save();
     ctx.clearRect(0, 0, s, s);
     ctx.beginPath();
-    ctx.arc(c, c, c - 2 * k, 0, Math.PI * 2);
+    // Quadrado de cantos arredondados (moldura do HUD); o alcance dos marcadores continua circular.
+    ctx.roundRect(2 * k, 2 * k, s - 4 * k, s - 4 * k, 8 * k);
     ctx.clip();
 
     const bg = ctx.createRadialGradient(c, c, 0, c, c, c);
@@ -190,7 +191,10 @@ export class Minimap {
   /** Mapa inteiro, norte para cima. A parte estática é desenhada uma vez e reaproveitada a cada quadro. */
   drawFull(canvas: HTMLCanvasElement, players: MinimapPlayer[]) {
     const map = this.layerMap();
-    if (!this.full || this.full.canvas !== canvas) this.full = this.buildFull(canvas, map);
+    // Refaz a base quando muda o canvas ou o tamanho em que ele aparece (a janela do mapa ocupa a área toda).
+    const box = displaySize(canvas);
+    if (!this.full || this.full.canvas !== canvas || this.full.box !== box.key)
+      this.full = this.buildFull(canvas, map, box);
     const { base, scale, ox, oz } = this.full;
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
     const { zoom, panX, panY } = this.view;
@@ -227,8 +231,14 @@ export class Minimap {
     }
   }
 
-  private full: { canvas: HTMLCanvasElement; base: HTMLCanvasElement; scale: number; ox: number; oz: number } | null =
-    null;
+  private full: {
+    canvas: HTMLCanvasElement;
+    base: HTMLCanvasElement;
+    scale: number;
+    ox: number;
+    oz: number;
+    box: string;
+  } | null = null;
 
   /** Vista do mapa inteiro: zoom (1 = tudo visível) e deslocamento em pixels do canvas. */
   private view = { zoom: 1, panX: 0, panY: 0 };
@@ -278,12 +288,18 @@ export class Minimap {
     return [(px - cw - panX) / zoom + cw, (py - ch - panY) / zoom + ch];
   }
 
-  private buildFull(canvas: HTMLCanvasElement, map: LayerMap) {
-    // O canvas segue a proporção da camada: as três têm formatos diferentes.
-    const long = 900;
-    const ratio = map.widthM / map.heightM;
-    canvas.width = Math.round(ratio >= 1 ? long : long * ratio);
-    canvas.height = Math.round(ratio >= 1 ? long / ratio : long);
+  private buildFull(canvas: HTMLCanvasElement, map: LayerMap, box: { w: number; h: number; key: string }) {
+    if (box.w > 0 && box.h > 0) {
+      // Ocupa a área em que o canvas aparece; o mapa fica centrado e o resto é mar.
+      canvas.width = box.w;
+      canvas.height = box.h;
+    } else {
+      // Ainda sem tamanho na tela: segue a proporção da camada (as três têm formatos diferentes).
+      const long = 900;
+      const ratio = map.widthM / map.heightM;
+      canvas.width = Math.round(ratio >= 1 ? long : long * ratio);
+      canvas.height = Math.round(ratio >= 1 ? long / ratio : long);
+    }
     const pad = 28;
     const scale = Math.min((canvas.width - pad * 2) / map.widthM, (canvas.height - pad * 2) / map.heightM);
     const ox = (canvas.width - map.widthM * scale) / 2 - map.minX * scale;
@@ -292,7 +308,7 @@ export class Minimap {
     base.width = canvas.width;
     base.height = canvas.height;
     const ctx = base.getContext('2d') as CanvasRenderingContext2D;
-    ctx.fillStyle = map.background.outer;
+    ctx.fillStyle = edgeColor(map.canvas) ?? map.background.outer;
     ctx.fillRect(0, 0, base.width, base.height);
     ctx.drawImage(map.canvas, ox + map.minX * scale, oz - map.maxZ * scale, map.widthM * scale, map.heightM * scale);
     ctx.font = 'bold 13px sans-serif';
@@ -313,7 +329,28 @@ export class Minimap {
     ctx.fillStyle = '#ffc75a';
     ctx.font = 'bold 16px sans-serif';
     ctx.fillText('N', canvas.width / 2, 20);
-    return { canvas, base, scale, ox, oz };
+    return { canvas, base, scale, ox, oz, box: box.key };
+  }
+}
+
+/** Tamanho em pixels de tela (com a densidade do monitor, até 1600 px) em que o canvas aparece. */
+function displaySize(canvas: HTMLCanvasElement) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  let w = Math.round(canvas.clientWidth * dpr);
+  let h = Math.round(canvas.clientHeight * dpr);
+  const k = Math.min(1, 1600 / Math.max(w, h, 1));
+  w = Math.round(w * k);
+  h = Math.round(h * k);
+  return { w, h, key: `${w}x${h}` };
+}
+
+/** Cor do canto do desenho da camada (o mar), para preencher em volta sem moldura de outra cor. */
+function edgeColor(source: HTMLCanvasElement): string | null {
+  try {
+    const d = (source.getContext('2d') as CanvasRenderingContext2D).getImageData(2, 2, 1, 1).data;
+    return d[3] > 0 ? `rgb(${d[0]}, ${d[1]}, ${d[2]})` : null;
+  } catch {
+    return null;
   }
 }
 

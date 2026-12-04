@@ -1,12 +1,14 @@
-export type ToolId = 'rock' | 'axe' | 'pick';
+export type ToolId = 'rock' | 'axe' | 'pick' | 'hammer' | 'select';
 
 const TOOLS: { id: ToolId; label: string; key: string; hint: string }[] = [
   { id: 'rock', label: 'Pedra', key: '4', hint: 'Arma: arremessa uma pedra' },
   { id: 'axe', label: 'Machado', key: '5', hint: 'Corta árvores e golpeia de perto' },
   { id: 'pick', label: 'Picareta', key: '6', hint: 'Minera' },
+  { id: 'hammer', label: 'Martelo', key: '7', hint: 'Constrói e conserta' },
+  { id: 'select', label: 'Selecionar', key: '8', hint: 'Mãos livres: o clique não faz nada' },
 ];
 
-/** Barra de ferramentas (pedra, machado, picareta): a selecionada define o que o clique esquerdo faz. */
+/** Barra de ferramentas (pedra, machado, picareta, martelo, mãos livres): a selecionada define o que o clique esquerdo faz. */
 export class Toolbar {
   current: ToolId = 'rock';
   private buttons = new Map<ToolId, HTMLButtonElement>();
@@ -40,7 +42,7 @@ export class Toolbar {
     this.select(TOOLS[(i + step + TOOLS.length) % TOOLS.length].id);
   }
 
-  /** Seleciona pela tecla (4, 5 ou 6). Devolve true se a tecla era de uma ferramenta. */
+  /** Seleciona pela tecla (4 a 8). Devolve true se a tecla era de uma ferramenta. */
   selectByKey(key: string): boolean {
     const t = TOOLS.find((o) => o.key === key);
     if (t) this.select(t.id);

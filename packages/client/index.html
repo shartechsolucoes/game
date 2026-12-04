@@ -110,7 +110,7 @@
         <footer class="emb-foot">
           <div class="emb-cred">
             WASD mover · Espaço pular · Shift correr · Clique esquerdo usa a ferramenta · Q R Z X magias · P convida
-            para a equipe · I inventário · Esc soltar o mouse
+            para a equipe · Tab inventário · Esc soltar o mouse
           </div>
           <div class="emb-entrada">
             <div id="auth-fields" class="emb-login">
@@ -135,45 +135,68 @@
 
     <!-- HUD -->
     <div id="hud" hidden>
+      <!-- Topo à esquerda: emblema em losango, nome, vida (vermelha), energia (ciano) e experiência -->
       <div class="hud-status">
-        <div class="emblem frame-round">
-          <span id="class-badge">–</span>
+        <div class="emblem">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 21s-7-4.4-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6c-2.5 4.6-9.5 9-9.5 9z" />
+          </svg>
+          <span id="class-badge" hidden>–</span>
           <b id="level-badge" class="level-badge" title="Nível">1</b>
         </div>
-        <div class="bars">
-          <div class="bar frame-bar hp">
+        <div class="status-side">
+          <div class="status-name">
+            <strong id="class-name">–</strong> <small>Nível <i id="level-text">1</i></small>
+          </div>
+          <div class="bar hp" title="Vida">
             <div id="hp-fill" class="fill"></div>
-            <span id="hp-text"></span>
+            <span id="hp-text" class="bar-value"></span>
           </div>
-          <div class="bar frame-bar energy">
+          <div class="bar energy" title="Energia">
             <div id="energy-fill" class="fill"></div>
-            <span id="energy-text"></span>
+            <span id="energy-text" class="bar-value"></span>
           </div>
-          <div class="bar frame-bar xp" title="Experiência">
+          <div class="bar-caption">Energia</div>
+          <div class="bar xp" title="Experiência">
             <div id="xp-fill" class="fill"></div>
-            <span id="xp-text"></span>
+            <span id="xp-text" class="bar-value"></span>
           </div>
           <div id="xp-gain" class="xp-gain"></div>
+          <div id="status-effects" class="status-effects" hidden></div>
         </div>
       </div>
 
-      <div class="hud-info frame panel">
-        <div class="layer" id="layer-label">Camada 1 · Grutas de Fungos</div>
-        <div>Classe: <strong id="class-name">–</strong></div>
-        <div>Pepitas: <strong id="pepitas">0</strong></div>
-        <div>Jogadores na camada: <strong id="players">0</strong></div>
-        <div>Ping: <strong id="ping">–</strong> · <span id="fps">–</span> FPS</div>
+      <!-- Bússola no topo central: linha fina com graus e marcadores -->
+      <div id="compass" class="compass" aria-hidden="true">
+        <div id="compass-strip" class="compass-strip"></div>
+        <div class="compass-needle"></div>
+        <div id="compass-heading" class="compass-heading">N</div>
       </div>
 
-      <div id="inventory" class="inventory" hidden>
-        <div class="inventory-box frame panel">
-          <h3>Inventário</h3>
-          <div id="inventory-grid" class="inventory-grid"></div>
-          <div class="context-hint">I ou Esc para fechar</div>
+      <!-- Topo à direita: minimapa quadrado, camada e conexão, relógio do céu -->
+      <div class="hud-right">
+        <div class="minimap-frame panel-v"><canvas id="minimap" class="minimap" width="400" height="400"></canvas></div>
+        <div class="hud-info">
+          <div class="layer" id="layer-label">Camada 1 · Grutas de Fungos</div>
+          <div class="info-row">
+            <span class="chip pepitas" title="Pepitas"><i class="gem"></i><strong id="pepitas">0</strong></span>
+            <span class="chip" title="Jogadores na camada"
+              ><i class="ico-players"></i><strong id="players">0</strong></span
+            >
+            <span class="chip net" title="Ping e quadros por segundo"
+              ><strong id="ping">–</strong> · <span id="fps">–</span> FPS</span
+            >
+          </div>
         </div>
+        <div id="day-clock" class="day-clock panel-v" hidden></div>
       </div>
 
-      <div id="quest" class="quest frame panel" hidden>
+      <!-- Inventário (Tab): montado por ui/InventoryPanel.ts -->
+      <div id="inventory" class="inventory" hidden></div>
+
+      <!-- Objetivo atual, abaixo da vida -->
+      <div id="quest" class="quest panel-v" hidden>
+        <div class="quest-tag">Objetivo</div>
         <div id="quest-title" class="quest-title"></div>
         <div id="quest-desc" class="quest-desc"></div>
         <ul id="quest-list" class="quest-list"></ul>
@@ -193,25 +216,39 @@
         <div id="worldmap-hint" class="worldmap-hint">Mapa · roda: zoom · arrastar: mover · M para fechar</div>
       </div>
 
-      <canvas id="minimap" class="minimap" width="400" height="400"></canvas>
-
-      <div class="spell-bar">
-        <div id="spell-1" class="ability spell frame-bar">
-          <span class="key">Q</span><span class="name"></span><span class="cd"></span>
+      <!-- Embaixo no centro: magias (Q R Z X) e ferramentas (4 a 8), em quadradinhos com ícone -->
+      <div class="action-dock">
+        <div class="spell-bar">
+          <div id="spell-1" class="ability spell">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" />
+            </svg>
+            <span class="key">Q</span><span class="name"></span><span class="cd"></span>
+          </div>
+          <div id="spell-2" class="ability spell">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 22c-4 0-7-3-7-7 0-4 4-6 4-11 3 2 4 4 4 6 1-1 2-2 2-4 3 3 4 6 4 9 0 4-3 7-7 7z" />
+            </svg>
+            <span class="key">R</span><span class="name"></span><span class="cd"></span>
+          </div>
+          <div id="spell-3" class="ability spell">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z" /></svg>
+            <span class="key">Z</span><span class="name"></span><span class="cd"></span>
+          </div>
+          <div id="spell-4" class="ability spell">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4.5" />
+              <path
+                d="M12 1v4M12 19v4M1 12h4M19 12h4M4.2 4.2l2.8 2.8M17 17l2.8 2.8M4.2 19.8L7 17M17 7l2.8-2.8"
+                class="rays"
+              />
+            </svg>
+            <span class="key">X</span><span class="name"></span><span class="cd"></span>
+          </div>
         </div>
-        <div id="spell-2" class="ability spell frame-bar">
-          <span class="key">R</span><span class="name"></span><span class="cd"></span>
+        <div class="tool-bar">
+          <div id="toolbar" class="toolbar"></div>
         </div>
-        <div id="spell-3" class="ability spell frame-bar">
-          <span class="key">Z</span><span class="name"></span><span class="cd"></span>
-        </div>
-        <div id="spell-4" class="ability spell frame-bar">
-          <span class="key">X</span><span class="name"></span><span class="cd"></span>
-        </div>
-      </div>
-
-      <div class="tool-bar">
-        <div id="toolbar" class="toolbar"></div>
       </div>
 
       <div class="crosshair" aria-hidden="true"></div>

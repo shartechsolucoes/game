@@ -44,6 +44,14 @@ export const BACKWARD_SPEED_MULTIPLIER = 0.7; // andar de costas é mais lento
 export const STRAFE_SPEED_MULTIPLIER = 0.9; // lateral pura é um pouco mais lenta
 export const MAX_PITCH = Math.PI / 2 - 0.01;
 
+// Dano de queda (decidido no servidor; ver fallDamage em movement.ts)
+/** Velocidade de impacto (m/s) até a qual a queda não machuca: ~4,4 m de queda (a gravidade da descida é 28,8 m/s²). */
+export const FALL_DAMAGE_MIN_SPEED = 16;
+/** Velocidade de impacto (m/s) que tira a vida inteira: ~22 m de queda. Entre as duas, o dano cresce em linha reta. */
+export const FALL_DAMAGE_LETHAL_SPEED = 35.6;
+/** Fundura da água (m) no ponto do pouso a partir da qual a queda não machuca; mais rasa, amortece em proporção. */
+export const FALL_WATER_SAFE_DEPTH = 1;
+
 // Anti-trapaça: o servidor nunca simula mais tempo do que passou de verdade.
 /** Maior dt aceito em um único input (s). */
 export const MAX_INPUT_DT = 0.05;
@@ -491,3 +499,10 @@ export const DAY_CYCLE_SECONDS = 30 * 60;
 export const DAY_CYCLE_OFFSET_HOURS = 9;
 /** Ciclo de fases (em dias do jogo) da Lua Prata e da Lua de Âmbar: a cada dia elas nascem mais tarde e mudam de fase. */
 export const MOON_PERIODS = [8, 5] as const;
+
+/**
+ * Altura (m, na escala 1 do modelo) do círculo da base das árvores (raízes, terra e folhas do pé), que cresce com a
+ * escala; nunca abaixo de TREE_ROOT_MIN_HEIGHT, mais que um degrau (STEP_HEIGHT), para barrar os pés. A copa fica livre.
+ */
+export const TREE_ROOT_HEIGHT = 1.1;
+export const TREE_ROOT_MIN_HEIGHT = 0.8;

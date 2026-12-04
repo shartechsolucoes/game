@@ -11,6 +11,9 @@ import { extname, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets-src', 'meshy');
+const PERSONAGENS = join(RAIZ, '..', '..', 'packages', 'client', 'public', 'assets', 'personagens');
+/** Personagens do jogo servidos para a vista de escala (só estes nomes). */
+const PERSONAGEM_ARQUIVOS = { '/personagem.glb': 'arqueiro.glb', '/personagem-matreus.glb': 'matreus.glb' };
 const PORTA = Number(process.env.PORT) || 5180;
 const TIPOS = {
   '.html': 'text/html; charset=utf-8',
@@ -73,6 +76,16 @@ createServer(async (req, res) => {
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405).end();
+    return;
+  }
+  // Personagem do jogo para a vista de escala do visualizador.
+  if (PERSONAGEM_ARQUIVOS[url.pathname]) {
+    const fluxo = createReadStream(join(PERSONAGENS, PERSONAGEM_ARQUIVOS[url.pathname]));
+    fluxo.on('open', () => {
+      res.writeHead(200, { 'content-type': 'model/gltf-binary' });
+      fluxo.pipe(res);
+    });
+    fluxo.on('error', () => res.writeHead(404).end('não encontrado'));
     return;
   }
   const rel = decodeURIComponent(url.pathname === '/' ? '/visualizador.html' : url.pathname).replace(/^\/+/, '');

@@ -34,6 +34,8 @@ const SLIDERS: SliderDef[] = [
 
 const TOGGLES: { key: Key; label: string }[] = [
   { key: 'glow', label: 'Brilho dos cristais (bloom)' },
+  { key: 'shadows', label: 'Sombras' },
+  { key: 'godRays', label: 'Raios de sol' },
   { key: 'showStats', label: 'Mostrar ping e FPS' },
 ];
 

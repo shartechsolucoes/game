@@ -10,6 +10,9 @@ import {
   SLIDE_SLOPE,
   SLIDE_SPEED,
   FALL_GRAVITY_MULTIPLIER,
+  FALL_DAMAGE_LETHAL_SPEED,
+  FALL_DAMAGE_MIN_SPEED,
+  FALL_WATER_SAFE_DEPTH,
   GRAVITY,
   STRAFE_SPEED_MULTIPLIER,
   GRID_CELL,
@@ -69,6 +72,21 @@ export interface MoveState {
   pitch: number;
   /** Agachado (corpo de CROUCH_HEIGHT). Sem o campo, em pé. */
   crouching?: boolean;
+  /**
+   * Pouso no último applyInput: velocidade de queda (m/s) e fundura da água (m) onde pousou. Só existe no passo em que
+   * o jogador voltou ao chão; o servidor usa para o dano de queda (fallDamage). Não é estado: não vai para a rede.
+   */
+  landed?: { speed: number; water: number };
+}
+
+/**
+ * Fração da vida máxima (0 a 1) que uma queda tira: nada até FALL_DAMAGE_MIN_SPEED, a vida inteira em
+ * FALL_DAMAGE_LETHAL_SPEED, em linha reta entre as duas. Água no pouso amortece (funda, de FALL_WATER_SAFE_DEPTH, zera).
+ */
+export function fallDamage(landed: { speed: number; water: number }): number {
+  const hit = (landed.speed - FALL_DAMAGE_MIN_SPEED) / (FALL_DAMAGE_LETHAL_SPEED - FALL_DAMAGE_MIN_SPEED);
+  const cushion = Math.max(0, 1 - landed.water / FALL_WATER_SAFE_DEPTH);
+  return clamp(hit, 0, 1) * cushion;
 }
 
 /** Altura do corpo agora: agachado ou em pé. */
@@ -100,6 +118,8 @@ const minmod = (a: number, b: number) => (a * b <= 0 ? 0 : Math.abs(a) < Math.ab
  */
 export function applyInput(s: MoveState, input: PlayerInput, dt: number, level: LevelLayout): void {
   const step = clamp(dt, 0, MAX_INPUT_DT);
+  s.landed = undefined;
+  const wasGrounded = s.grounded;
 
   let forward = clamp(input.forward, -1, 1);
   let right = clamp(input.right, -1, 1);
@@ -140,6 +160,8 @@ export function applyInput(s: MoveState, input: PlayerInput, dt: number, level: 
   }
   // Escorrega em encosta íngreme: quanto mais inclinado o chão, mais rápido desce (só no chão, fora da água).
   let edge: [number, number] | null = null;
+  // Chão mais íngreme que MAX_WALK_SLOPE: escorrega e não pula (pular seguido subia o paredão aos saltos).
+  let steep = false;
   if (level.heightmap && s.grounded && depth <= 0) {
     const e = 0.75; // uma célula do mapa: amostra curta lia cada ressalto da rocha como encosta íngreme
     // Inclinação de cada lado, ficando com a menor (minmod): na beira de uma ponte ou paredão um lado é o chão plano
@@ -149,13 +171,28 @@ export function applyInput(s: MoveState, input: PlayerInput, dt: number, level: 
     // rocha criada nunca parecia íngreme). Topo acima da cabeça é parede, não encosta: a parede de uma caverna cavada é
     // coluna da montanha com "chão" lá no topo, e com um buraco do outro lado isso arrastava o boneco de lado a 9 m/s.
     const f0 = walkFloor(level, s.x, s.z, s.y);
+    // Em pé no relevo natural (fora de caverna e de rocha criada), a amostra alta é a própria encosta: um paredão de
+    // inclinação acima de ~2,4 sobe mais que o corpo em 0,75 m, e trocá-la por f0 zerava a inclinação (minmod). O
+    // boneco ficava parado no paredão e subia por ele andando de lado ou pulando.
+    const natural = Math.abs(f0 - groundHeight(level, s.x, s.z)) < 0.3;
     const fl = (x: number, z: number) => {
       const f = climbFloor(level, x, z, s.y);
-      return f > s.y + PLAYER_HEIGHT ? f0 : f;
+      return !natural && f > s.y + PLAYER_HEIGHT ? f0 : f;
     };
     const gx = minmod(fl(s.x + e, s.z) - f0, f0 - fl(s.x - e, s.z)) / e;
     const gz = minmod(fl(s.x, s.z + e) - f0, f0 - fl(s.x, s.z - e)) / e;
     const slope = Math.hypot(gx, gz);
+    // Só no relevo natural: escadas e rampas de rocha criada leem degraus inteiros na amostra de 0,75 m.
+    steep = natural && slope > MAX_WALK_SLOPE && slope < 20;
+    if (steep) {
+      // Encosta íngreme: o passo pedido não sobe. Tira a parte morro acima (fica o lado e a descida), senão correndo na
+      // diagonal o boneco vencia o escorregão e subia o paredão.
+      const up = (dx * gx + dz * gz) / slope;
+      if (up > 0) {
+        dx -= (gx / slope) * up;
+        dz -= (gz / slope) * up;
+      }
+    }
     // Na beira sem apoio vale o escorregão para fora (abaixo, fora de limitClimb); o de encosta seria barrado pelo mar.
     edge = edgeSlip(s, level, f0);
     if (!edge && slope > SLIDE_SLOPE && slope < 20) {
@@ -188,7 +225,7 @@ export function applyInput(s: MoveState, input: PlayerInput, dt: number, level: 
       : s.vy < MANTLE_GRAB_SPEED) &&
     !!level.heightmap &&
     tryMantle(s, sin, cos, level);
-  if (!mantled && input.jump && s.grounded && !crouching) {
+  if (!mantled && input.jump && s.grounded && !crouching && !steep) {
     s.vy = JUMP_VELOCITY * (depth > WATER_JUMP_MIN_DEPTH ? WATER_JUMP_MULTIPLIER : 1);
     s.grounded = false;
   }
@@ -218,9 +255,17 @@ export function applyInput(s: MoveState, input: PlayerInput, dt: number, level: 
   // Chão com colinas e o topo de pedras (e pilhas) em que o jogador pode pisar. Descendo, não "voa".
   const floor = standingHeight(s, level);
   if (s.y <= floor || (s.grounded && s.vy <= 0 && s.y - floor < 0.35)) {
+    if (!wasGrounded && s.vy < 0) {
+      s.y = floor;
+      s.landed = { speed: -s.vy, water: waterDepth(s, level) };
+    }
     s.y = floor;
     s.vy = 0;
     s.grounded = true;
+  } else {
+    // Saiu do chão sem pular (beira, escorregão de paredão): no ar. Senão seguia "no chão" caindo e pulava no ar,
+    // subindo o paredão aos saltos.
+    s.grounded = false;
   }
   // Depois do chão: ajustar a altura dos pés pode deixar a cabeça dentro de rocha de cima.
   if (level.heightmap) pushOutOfRock(s, level);

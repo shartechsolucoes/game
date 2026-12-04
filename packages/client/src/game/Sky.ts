@@ -216,6 +216,33 @@ export interface SkyLights {
 
 /** 0 à noite, 1 de dia: lido por materiais que brilham sozinhos (água) para não acenderem no escuro. */
 let daylight = 1;
+/** Direção (vetor unitário) até o sol de verdade, mesmo à noite (a luz da cena vira luar e não serve). */
+const sunNow = new Vector3(0, 1, 0);
+
+/** Onde está o sol e quanto é dia (0 a 1) neste quadro: os raios de sol (Shadows.ts) seguem isto. */
+export function skyState(): { sun: Vector3; daylight: number } {
+  return { sun: sunNow, daylight };
+}
+
+/** Relógio do céu para o HUD: hora do jogo e onde cada astro está na própria órbita. */
+export interface SkyClock {
+  /** Há céu com ciclo nesta camada (só a Camada 1). */
+  active: boolean;
+  /** Hora do jogo (0–24). */
+  hour: number;
+  /** Altura (y do vetor unitário) do sol. */
+  sunY: number;
+  /** Volta da órbita (0–1): 0 nasce, 0,25 no alto, 0,5 se põe. Sol, depois Lua Prata e Lua de Âmbar. */
+  turns: [number, number, number];
+  /** Parte iluminada de cada lua (0 nova, 1 cheia), a mesma conta do luar. */
+  moonLit: [number, number];
+}
+const clock: SkyClock = { active: false, hour: 12, sunY: 1, turns: [0.25, 0.75, 0.75], moonLit: [1, 1] };
+
+/** Estado do relógio do céu neste quadro (o objeto é reaproveitado: leia, não guarde). */
+export function skyClock(): Readonly<SkyClock> {
+  return clock;
+}
 const dimmed = new Map<StandardMaterial, { left: Color3; emissive: Color3 }>();
 
 /** O brilho próprio (emissivo e reflexo lateral) deste material acompanha a luz do dia. */
@@ -312,12 +339,17 @@ export function createSky(scene: Scene, lights: SkyLights): void {
     const hour = gameHour(now);
     const days = devSky.hora === null ? (now / 1000 / DAY_CYCLE_SECONDS) * devSky.velocidade : hour / 24;
     orbit(((hour - 6) / 24) * Math.PI * 2, SUN_ORBIT.tilt, SUN_ORBIT.yaw, SUN_ORBIT.lift, sunDir);
+    clock.hour = hour;
+    clock.sunY = sunDir.y;
+    clock.turns[0] = ((((hour - 6) / 24) % 1) + 1) % 1;
     MOON_ORBITS.forEach((o, i) => {
       // As duas luas andam do lado oposto ao sol (no alto à meia-noite), cada uma um pouco adiantada ou atrasada,
       // e vão e voltam devagar no ciclo de fases: à noite as duas estão quase sempre no céu.
       const wobble = Math.sin((days / MOON_PERIODS[i]) * Math.PI * 2) * MOON_WOBBLE;
       const turns = (hour - 6) / 24 + 0.5 + o.phase + wobble;
       orbit((turns % 1) * Math.PI * 2, o.tilt, o.yaw, 0, moons[i]);
+      clock.turns[i + 1] = ((turns % 1) + 1) % 1;
+      clock.moonLit[i] = (1 - Vector3.Dot(moons[i], sunDir)) / 2;
     });
 
     mat.setVector3('sunDir', sunDir);
@@ -330,6 +362,7 @@ export function createSky(scene: Scene, lights: SkyLights): void {
     const day = smooth(-0.16, 0.12, el);
     const dusk = 1 - smooth(0, 0.32, Math.abs(el + 0.02));
     daylight = day;
+    sunNow.copyFrom(sunDir);
     const sunI = 1.5 * smooth(-0.03, 0.2, el);
     let moonI = 0;
     lightDir.setAll(0);
@@ -366,7 +399,11 @@ export function createSky(scene: Scene, lights: SkyLights): void {
 
     for (const m of dimmed.keys()) applyDim(m);
   };
+  clock.active = true;
   update();
   const obs = scene.onBeforeRenderObservable.add(update);
-  dome.onDisposeObservable.add(() => scene.onBeforeRenderObservable.remove(obs));
+  dome.onDisposeObservable.add(() => {
+    scene.onBeforeRenderObservable.remove(obs);
+    clock.active = false;
+  });
 }

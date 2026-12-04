@@ -180,11 +180,18 @@ export class WaterSim implements LiveWater {
   private fL: Float32Array;
   private fT: Float32Array;
   private fB: Float32Array;
-  /** Retângulo em que há água (mais uma folga): só ele é calculado. */
-  private i0 = 0;
-  private i1 = -1;
-  private j0 = 0;
-  private j1 = -1;
+  /**
+   * Pontos calculados no passo: os molhados (fora dos ralos), os vizinhos deles e as nascentes. A ilha tem milhões de
+   * pontos e só uma fração tem água: percorrer o retângulo entre as nascentes custava 16 ms por passo e travava a sala.
+   */
+  private wet = new Int32Array(0);
+  private wetCount = 0;
+  private act = new Int32Array(0);
+  private mark = new Uint32Array(0);
+  private gen = 0;
+  /** Pontos calculados desde o último envio (só eles podem ter mudado). */
+  private touched = new Uint8Array(0);
+  private touchedList: number[] = [];
   private carry = 0;
 
   constructor(grid: WaterSimGrid) {
@@ -197,7 +204,7 @@ export class WaterSim implements LiveWater {
     this.fL = new Float32Array(n);
     this.fT = new Float32Array(n);
     this.fB = new Float32Array(n);
-    this.resetBounds();
+    this.resetActive();
   }
 
   /** Troca a grade (relevo ou nascentes mudaram), levando a água de cada ponto para a grade nova pela posição. */
@@ -227,27 +234,33 @@ export class WaterSim implements LiveWater {
         this.depth[k] = Math.max(0, old.ground[j * old.cols + i] + d - grid.ground[k]);
       }
     }
-    this.resetBounds();
+    this.resetActive();
   }
 
-  private resetBounds(): void {
-    const g = this.grid;
-    this.i0 = g.cols;
-    this.i1 = -1;
-    this.j0 = g.rows;
-    this.j1 = -1;
-    for (let k = 0; k < this.depth.length; k++) if (this.depth[k] > 0) this.grow(k);
-    for (const s of g.sources) for (const k of s.cells) this.grow(k);
+  private resetActive(): void {
+    const n = this.depth.length;
+    this.wet = new Int32Array(n);
+    this.act = new Int32Array(n);
+    this.mark = new Uint32Array(n);
+    this.touched = new Uint8Array(n);
+    this.touchedList = [];
+    this.gen = 0;
+    this.wetCount = 0;
+    const { fixed } = this.grid;
+    for (let k = 0; k < n; k++) if (this.depth[k] > 0 && Number.isNaN(fixed[k])) this.wet[this.wetCount++] = k;
   }
 
-  private grow(k: number): void {
-    const cols = this.grid.cols;
-    const i = k % cols;
-    const j = (k - i) / cols;
-    if (i < this.i0) this.i0 = i;
-    if (i > this.i1) this.i1 = i;
-    if (j < this.j0) this.j0 = j;
-    if (j > this.j1) this.j1 = j;
+  /** Pontos com água agora (fora dos ralos). */
+  wetCells(): Int32Array {
+    return this.wet.subarray(0, this.wetCount);
+  }
+
+  /** Entrega e esquece os pontos calculados desde a última chamada (para o envio só do que mudou). */
+  takeTouched(): number[] {
+    const list = this.touchedList;
+    for (const k of list) this.touched[k] = 0;
+    this.touchedList = [];
+    return list;
   }
 
   /** Avança `seconds` de simulação em passos de WATER_SIM_STEP. */
@@ -259,99 +272,114 @@ export class WaterSim implements LiveWater {
     }
   }
 
+  /** Monta a lista dos pontos do passo: molhados, vizinhos deles e nascentes, sem repetir. */
+  private gather(): number {
+    const { cols, rows } = this.grid;
+    const { act, mark, wet, touched } = this;
+    if (++this.gen === 0xffffffff) {
+      mark.fill(0);
+      this.gen = 1;
+    }
+    const gen = this.gen;
+    let count = 0;
+    const add = (k: number) => {
+      if (mark[k] === gen) return;
+      mark[k] = gen;
+      act[count++] = k;
+      if (!touched[k]) {
+        touched[k] = 1;
+        this.touchedList.push(k);
+      }
+    };
+    const around = (k: number) => {
+      const i = k % cols;
+      add(k);
+      if (i > 0) add(k - 1);
+      if (i < cols - 1) add(k + 1);
+      if (k >= cols) add(k - cols);
+      if (k < (rows - 1) * cols) add(k + cols);
+    };
+    for (let w = 0; w < this.wetCount; w++) around(wet[w]);
+    for (const s of this.grid.sources) for (const k of s.cells) around(k);
+    return count;
+  }
+
   private step(dt: number): void {
     const { cols, rows, cell, ground, fixed } = this.grid;
-    const { depth, fR, fL, fT, fB } = this;
-    if (this.i1 < this.i0) return;
+    const { depth, fR, fL, fT, fB, act, vx, vz } = this;
     const area = cell * cell;
     const pipe = GRAVITY * cell; // seção do cano (cell²) / comprimento (cell)
-    // Folga de 2 pontos: a água que chega na beira do retângulo tem para onde ir.
-    const i0 = Math.max(0, this.i0 - 2);
-    const i1 = Math.min(cols - 1, this.i1 + 2);
-    const j0 = Math.max(0, this.j0 - 2);
-    const j1 = Math.min(rows - 1, this.j1 + 2);
     // Nascentes.
     for (const s of this.grid.sources) {
       const add = (s.rate * dt) / (area * s.cells.length);
       for (const k of s.cells) depth[k] += add;
     }
-    // Fluxo para cada vizinho, pela diferença de superfície.
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
-        const k = j * cols + i;
-        const d = depth[k];
-        if (d < FILM) {
-          fR[k] = fL[k] = fT[k] = fB[k] = 0;
-          continue;
-        }
-        const h = ground[k] + d;
-        const flow = (f: number, q: number, ok: boolean) =>
-          ok ? Math.max(0, f * FLUX_KEEP + dt * pipe * (h - ground[q] - depth[q])) : 0;
-        let r = flow(fR[k], k + 1, i < cols - 1);
-        let l = flow(fL[k], k - 1, i > 0);
-        let t = flow(fT[k], k + cols, j < rows - 1);
-        let b = flow(fB[k], k - cols, j > 0);
-        const out = (r + l + t + b) * dt;
-        const have = d * area;
-        if (out > have) {
-          const s = have / out;
-          r *= s;
-          l *= s;
-          t *= s;
-          b *= s;
-        }
-        fR[k] = r;
-        fL[k] = l;
-        fT[k] = t;
-        fB[k] = b;
+    const count = this.gather();
+    // Fluxo para cada vizinho, pela diferença de superfície. Fora da lista o fluxo é sempre zero.
+    for (let a = 0; a < count; a++) {
+      const k = act[a];
+      const d = depth[k];
+      if (d < FILM) {
+        fR[k] = fL[k] = fT[k] = fB[k] = 0;
+        continue;
       }
+      const i = k % cols;
+      const h = ground[k] + d;
+      const flow = (f: number, q: number, ok: boolean) =>
+        ok ? Math.max(0, f * FLUX_KEEP + dt * pipe * (h - ground[q] - depth[q])) : 0;
+      let r = flow(fR[k], k + 1, i < cols - 1);
+      let l = flow(fL[k], k - 1, i > 0);
+      let t = flow(fT[k], k + cols, k < (rows - 1) * cols);
+      let b = flow(fB[k], k - cols, k >= cols);
+      const out = (r + l + t + b) * dt;
+      const have = d * area;
+      if (out > have) {
+        const s = have / out;
+        r *= s;
+        l *= s;
+        t *= s;
+        b *= s;
+      }
+      fR[k] = r;
+      fL[k] = l;
+      fT[k] = t;
+      fB[k] = b;
     }
     // Lâmina nova e velocidade; ralos voltam ao nível deles; evaporação.
-    let ni0 = cols;
-    let ni1 = -1;
-    let nj0 = rows;
-    let nj1 = -1;
     const evap = EVAPORATION * dt;
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
-        const k = j * cols + i;
-        const inR = i > 0 ? fR[k - 1] : 0;
-        const inL = i < cols - 1 ? fL[k + 1] : 0;
-        const inT = j > 0 ? fT[k - cols] : 0;
-        const inB = j < rows - 1 ? fB[k + cols] : 0;
-        const before = depth[k];
-        let d = before + (dt * (inR + inL + inT + inB - fR[k] - fL[k] - fT[k] - fB[k])) / area;
-        const lv = fixed[k];
-        if (!Number.isNaN(lv)) d = Math.max(0, lv - ground[k]);
-        else if (i === 0 || j === 0 || i === cols - 1 || j === rows - 1)
-          d = 0; // sai do recorte
-        else d = Math.max(0, d - evap);
-        depth[k] = d;
-        const mean = Math.max(0.05, (before + d) / 2);
-        this.vx[k] = (inR - fL[k] + fR[k] - inL) / (2 * cell * mean);
-        this.vz[k] = (inT - fB[k] + fT[k] - inB) / (2 * cell * mean);
-        if (d > 0 && Number.isNaN(lv)) {
-          if (i < ni0) ni0 = i;
-          if (i > ni1) ni1 = i;
-          if (j < nj0) nj0 = j;
-          if (j > nj1) nj1 = j;
-        }
-      }
+    const wet = this.wet;
+    let wetCount = 0;
+    for (let a = 0; a < count; a++) {
+      const k = act[a];
+      const i = k % cols;
+      const j = (k - i) / cols;
+      const inR = i > 0 ? fR[k - 1] : 0;
+      const inL = i < cols - 1 ? fL[k + 1] : 0;
+      const inT = j > 0 ? fT[k - cols] : 0;
+      const inB = j < rows - 1 ? fB[k + cols] : 0;
+      const before = depth[k];
+      let d = before + (dt * (inR + inL + inT + inB - fR[k] - fL[k] - fT[k] - fB[k])) / area;
+      const lv = fixed[k];
+      const drain = !Number.isNaN(lv);
+      if (drain) d = Math.max(0, lv - ground[k]);
+      else if (i === 0 || j === 0 || i === cols - 1 || j === rows - 1)
+        d = 0; // sai do recorte
+      else d = Math.max(0, d - evap);
+      depth[k] = d;
+      const mean = Math.max(0.05, (before + d) / 2);
+      vx[k] = (inR - fL[k] + fR[k] - inL) / (2 * cell * mean);
+      vz[k] = (inT - fB[k] + fT[k] - inB) / (2 * cell * mean);
+      if (d > 0 && !drain) wet[wetCount++] = k;
     }
-    for (const s of this.grid.sources) {
-      for (const k of s.cells) {
-        const i = k % cols;
-        const j = (k - i) / cols;
-        ni0 = Math.min(ni0, i);
-        ni1 = Math.max(ni1, i);
-        nj0 = Math.min(nj0, j);
-        nj1 = Math.max(nj1, j);
-      }
+    // Quem secou ou é ralo pode sair da lista no próximo passo: zera o fluxo (já aplicado) para não sobrar água
+    // fantasma entrando no vizinho.
+    for (let a = 0; a < count; a++) {
+      const k = act[a];
+      if (depth[k] >= FILM && Number.isNaN(fixed[k])) continue;
+      fR[k] = fL[k] = fT[k] = fB[k] = 0;
+      if (depth[k] < FILM && Number.isNaN(fixed[k])) vx[k] = vz[k] = 0;
     }
-    this.i0 = ni0;
-    this.i1 = ni1;
-    this.j0 = nj0;
-    this.j1 = nj1;
+    this.wetCount = wetCount;
   }
 }
 
@@ -373,17 +401,23 @@ export interface WaterSyncMemory {
 export function encodeWaterSync(sim: WaterSim, memory: WaterSyncMemory | undefined, full: boolean): Uint8Array {
   const g = sim.grid;
   const n = g.cols * g.rows;
-  const mm = memory && memory.sig === g.sig ? memory.mm : new Uint16Array(n);
+  const same = !!memory && memory.sig === g.sig;
+  const mm = same ? memory.mm : new Uint16Array(n);
   const out: number[] = [];
-  for (let k = 0; k < n; k++) {
-    if (!Number.isNaN(g.fixed[k])) continue;
+  const visit = (k: number) => {
+    if (!Number.isNaN(g.fixed[k])) return;
     const d = Math.min(65535, Math.round(sim.depth[k] * 1000));
     const was = mm[k];
-    if (!full && Math.abs(d - was) < SYNC_MIN_CHANGE && !(d < 20 !== was < 20)) continue;
-    if (full && d === 0) continue;
+    if (!full && Math.abs(d - was) < SYNC_MIN_CHANGE && !(d < 20 !== was < 20)) return;
+    if (full && d === 0) return;
     mm[k] = d;
     out.push(k, d, sim.vx[k], sim.vz[k]);
-  }
+  };
+  // Só os pontos calculados desde o último envio podem ter mudado; no completo, só os molhados têm o que mandar.
+  const touched = memory ? sim.takeTouched() : [];
+  if (full) for (const k of sim.wetCells()) visit(k);
+  else if (same) for (const k of touched) visit(k);
+  else for (let k = 0; k < n; k++) visit(k);
   if (memory) {
     memory.sig = g.sig;
     memory.mm = mm;

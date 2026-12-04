@@ -3,12 +3,15 @@ import {
   LAYER3_CITADEL,
   LAYER3_RIM_WIDTH,
   MAX_WALK_SLOPE,
+  MESHY_CATALOG,
   PIECE_SHAPES,
   TUNNEL_HALF_WIDTH,
   TUNNEL_LENGTH,
   cellCenter,
   cellKey,
+  WATER_FELT,
   editShapes,
+  getLiveWater,
   groundHeight,
   isBlockedGround,
   waterFlow,
@@ -19,6 +22,7 @@ import {
 } from '@ambar/shared';
 import { SURFACE_COLORS } from '../game/Level2.ts';
 import { canyonGroundColor } from '../game/Level3.ts';
+import { ROAD_PREFIX } from '../game/Trails.ts';
 import illustrated from './layer1-mapa.json' with { type: 'json' };
 
 /** Pixels por metro da imagem pré-desenhada: um pouco mais que o radar usa, para continuar nítida ao girar. */
@@ -102,7 +106,22 @@ export function layerMapInputs(level: LevelLayout): unknown[] {
     level.tunnels,
     level.dug,
     level.dug?.length,
+    level.trails,
+    level.trails?.length,
+    level.props,
+    level.props?.length,
+    liveWaterKey(level),
   ];
+}
+
+/** De quanto em quanto tempo (ms) o mapa redesenha a água simulada, que muda sozinha. */
+const LIVE_WATER_REDRAW_MS = 2000;
+
+/** Muda a cada LIVE_WATER_REDRAW_MS enquanto há água simulada deste nível (Camada 1); 0 sem ela. */
+function liveWaterKey(level: LevelLayout): number {
+  const live = getLiveWater();
+  if (!live || live.grid.box !== level.heightmap?.water) return 0;
+  return Math.floor(performance.now() / LIVE_WATER_REDRAW_MS);
 }
 
 /**
@@ -349,6 +368,9 @@ function drawFeatures(ctx: CanvasRenderingContext2D, level: LevelLayout, lift: G
   };
 
   drawDigs(ctx, level, dot);
+  drawLiveWater(ctx, level);
+  drawTrails(ctx, level);
+  drawProps(ctx, level, dot);
 
   ctx.fillStyle = 'rgba(205, 180, 130, 0.75)';
   for (const p of level.paths ?? []) box(p.x, p.z, p.yaw, p.scale, p.scale);
@@ -399,13 +421,125 @@ function drawDigs(
   for (const s of editShapes(level)) {
     // Elevar e Rebaixar (sem chão reto) e Aplainar/Alisar só mudam a altura do chão: ficam no relevo.
     if (s.op === 'flat' || s.cap === Infinity) continue;
-    if (s.op === 'add') ctx.fillStyle = 'rgba(150, 146, 140, 0.9)';
+    // Rocha criada: no jogo o topo dela ganha o chão do bioma, então fica num tom de terra com grama.
+    if (s.op === 'add') ctx.fillStyle = 'rgba(146, 156, 104, 0.95)';
     else {
       const open = shapeBounds(s).maxY >= groundHeight(level, s.x, s.z) - 0.2;
       ctx.fillStyle = open ? 'rgba(38, 26, 18, 0.9)' : 'rgba(70, 50, 36, 0.45)';
     }
     dot(s.x, s.z, Math.max(0.5, s.radius));
   }
+}
+
+/** Aba do visualizador e altura (m) de cada modelo de cenário, pela chave em PROPS (`g-<slug>`). */
+const PROP_INFO = new Map(MESHY_CATALOG.map((m) => [`g-${m.slug}`, { aba: m.aba, altura: m.altura }]));
+/** Cor e raio (fração da altura) de cada aba no mapa; a ordem é a de desenho (as copas por cima). */
+const PROP_STYLE: [aba: string, color: string, radius: number][] = [
+  ['build', 'rgba(150, 140, 128, 0.95)', 0.3],
+  ['blocks', 'rgba(150, 140, 128, 0.95)', 0.3],
+  ['terrain', 'rgba(140, 136, 128, 0.9)', 0.3],
+  ['rocks', 'rgba(138, 136, 130, 0.9)', 0.3],
+  ['plants', 'rgba(104, 166, 58, 0.9)', 0.32],
+  ['trees', 'rgba(86, 150, 44, 0.92)', 0.32],
+];
+
+/** Modelos de cenário do editor (árvores, arbustos, pedras, construções) vistos de cima: um círculo cada. */
+function drawProps(
+  ctx: CanvasRenderingContext2D,
+  level: LevelLayout,
+  dot: (x: number, z: number, r: number) => void,
+): void {
+  const props = level.props ?? [];
+  for (const [aba, color, radius] of PROP_STYLE) {
+    for (const p of props) {
+      const info = PROP_INFO.get(p.kind);
+      if (info?.aba !== aba) continue;
+      ctx.fillStyle = PROP_TINTS.find(([re]) => re.test(p.kind))?.[1] ?? color;
+      dot(p.x, p.z, Math.max(0.5, info.altura * (p.scale || 1) * radius));
+    }
+  }
+}
+
+/** Modelos de copa colorida, pelo nome: no jogo eles se destacam do verde. */
+const PROP_TINTS: [RegExp, string][] = [
+  [/sakura|cerejeira/, 'rgba(226, 150, 190, 0.92)'],
+  [/amethyst|ametista/, 'rgba(170, 110, 210, 0.92)'],
+  [/autumn/, 'rgba(214, 120, 50, 0.92)'],
+];
+
+/** Pontos seguidos de uma trilha mais longe que isto (m) não se ligam (MAX_LINK em Trails.ts). */
+const TRAIL_MAX_LINK = 8;
+
+/** Trilhas de terra e estradas de pedra do editor, como faixas da largura delas. */
+function drawTrails(ctx: CanvasRenderingContext2D, level: LevelLayout): void {
+  const byKind = new Map<string, { x: number; z: number; radius: number }[]>();
+  for (const p of level.trails ?? []) {
+    const list = byKind.get(p.kind);
+    if (list) list.push(p);
+    else byKind.set(p.kind, [p]);
+  }
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const [kind, pts] of byKind) {
+    ctx.strokeStyle = kind.startsWith(ROAD_PREFIX) ? 'rgba(178, 172, 160, 0.95)' : 'rgba(226, 196, 138, 0.95)';
+    let start = 0;
+    for (let i = 1; i <= pts.length; i++) {
+      const end = i === pts.length || Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) > TRAIL_MAX_LINK;
+      if (!end) continue;
+      const line = pts.slice(start, i);
+      start = i;
+      if (line.length < 2) continue; // ponto solto não vira trilha no jogo (Trails.ts)
+      ctx.lineWidth = Math.max(1.2, 2 * Math.max(...line.map((p) => p.radius)));
+      ctx.beginPath();
+      ctx.moveTo(line[0].x, -line[0].z);
+      for (const p of line.slice(1)) ctx.lineTo(p.x, -p.z);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/** Imagem da água simulada (um pixel por ponto da grade), refeita só quando a água muda. */
+const liveWaterImage: { canvas: HTMLCanvasElement | null } = { canvas: null };
+
+/**
+ * Água simulada (rios e lagos das nascentes, Camada 1), a mesma que a física lê: mais clara no raso. O mar e os
+ * vales cheios já estão na imagem do mapa.
+ */
+function drawLiveWater(ctx: CanvasRenderingContext2D, level: LevelLayout): void {
+  const live = getLiveWater();
+  if (!live || live.grid.box !== level.heightmap?.water) return;
+  const { cols, rows, cell, minX, minZ, fixed } = live.grid;
+  let c = liveWaterImage.canvas;
+  if (!c || c.width !== cols || c.height !== rows) {
+    c = document.createElement('canvas');
+    c.width = cols;
+    c.height = rows;
+    liveWaterImage.canvas = c;
+  }
+  const wctx = c.getContext('2d') as CanvasRenderingContext2D;
+  const img = wctx.createImageData(cols, rows);
+  let any = false;
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      const d = live.depth[k];
+      if (!(d >= WATER_FELT) || !Number.isNaN(fixed[k])) continue;
+      const t = Math.min(1, d / 1.5);
+      const p = ((rows - 1 - j) * cols + i) * 4; // a linha de cima da imagem é o maior z
+      img.data[p] = 92 - 50 * t;
+      img.data[p + 1] = 196 - 60 * t;
+      img.data[p + 2] = 207 - 10 * t;
+      img.data[p + 3] = 235;
+      any = true;
+    }
+  if (!any) return;
+  wctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(c, minX - cell / 2, -(minZ + (rows - 0.5) * cell), cols * cell, rows * cell);
+  ctx.restore();
 }
 
 /** Cortes a até esta distância (m) um do outro viram um marco só no mapa. */

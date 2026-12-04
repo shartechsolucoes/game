@@ -1,4 +1,4 @@
-import { SPRING_CAVE_HEIGHT, SPRING_CAVE_OUTLET, SPRING_RADIUS } from './constants.ts';
+import { SPRING_CAVE_HEIGHT, SPRING_CAVE_OUTLET, SPRING_RADIUS, TREE_ROOT_HEIGHT, TREE_ROOT_MIN_HEIGHT } from './constants.ts';
 import { MESHY_CATALOG } from './meshy-catalog.ts';
 
 /**
@@ -14,7 +14,22 @@ import { MESHY_CATALOG } from './meshy-catalog.ts';
 /** Catálogo de cenário: começa vazio. Os modelos entram pelo visualizador (scripts/preparar-meshy.mjs). */
 export const PROPS: Record<
   string,
-  { label: string; file: string; baseScale: number; dir?: string; footprint?: number; solid?: boolean; sink?: number }
+  {
+    label: string;
+    file: string;
+    baseScale: number;
+    dir?: string;
+    footprint?: number;
+    solid?: boolean;
+    sink?: number;
+    /**
+     * Árvores: centro (no modelo, antes do giro) e raio da base (tronco, raízes e galhos abaixo da cabeça), em fração da
+     * altura, medidos por scripts/preparar-meshy.mjs. Só ela colide; a copa passa por cima do jogador.
+     */
+    trunk?: { x: number; z: number; r: number; raiz?: number };
+    /** Tem versão leve (`<file>.longe.glb`) para ser vista de longe (LOD do cliente). */
+    far?: boolean;
+  }
 > = {};
 
 /** Raio (m) da base de um objeto de cenário na escala `scale` (0 se o catálogo não diz). */
@@ -29,16 +44,29 @@ export function propSink(kind: string, scale: number): number {
   return p?.sink ? p.sink * p.baseScale * scale : 0;
 }
 
-/** Colisões dos objetos de cenário sólidos: um círculo do tamanho da base e a altura do objeto. */
+/** Colisões dos objetos de cenário sólidos: um círculo do tamanho da base (ou do tronco, nas árvores) e a altura do objeto. */
 export function propColliders(
-  props: { x: number; z: number; kind?: string; scale?: number }[],
+  props: { x: number; z: number; kind?: string; scale?: number; yaw?: number }[],
 ): { x: number; z: number; radius: number; height: number }[] {
   return props.flatMap((q) => {
     const p = PROPS[q.kind ?? ''];
     if (!p?.footprint || p.solid === false) return [];
-    const scale = q.scale ?? 1;
+    const size = p.baseScale * (q.scale ?? 1);
+    const t = p.trunk;
     // Um pouco menor que a base: a colisão fica no corpo do objeto, não na beirada do chão dele.
-    return [{ x: q.x, z: q.z, radius: p.footprint * p.baseScale * scale * 0.75, height: p.baseScale * scale }];
+    if (!t) return [{ x: q.x, z: q.z, radius: p.footprint * 0.75 * size, height: size }];
+    // Centro do tronco girado como o modelo (rotation.y do Babylon).
+    const yaw = q.yaw ?? 0;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const x = q.x + (t.x * c + t.z * s) * size;
+    const z = q.z + (-t.x * s + t.z * c) * size;
+    // Tronco até o alto; raízes num círculo mais largo e baixo (TREE_ROOT_HEIGHT), que barra os pés e não a cabeça.
+    const trunk = { x, z, radius: t.r * size, height: size };
+    const roots = (t.raiz ?? 0) * size;
+    // A base cresce com a árvore: numa árvore aumentada no editor, a terra e as folhas do pé ficam mais altas.
+    const rootsHeight = Math.max(TREE_ROOT_MIN_HEIGHT, TREE_ROOT_HEIGHT * (q.scale ?? 1));
+    return roots > trunk.radius * 1.1 ? [trunk, { x, z, radius: roots, height: rootsHeight }] : [trunk];
   });
 }
 
@@ -52,6 +80,8 @@ for (const m of MESHY_CATALOG) {
     dir: 'meshy/gerados',
     footprint: m.solido ? 0.4 : undefined,
     solid: m.solido,
+    trunk: m.base,
+    far: m.longe,
   };
 }
 

@@ -9,8 +9,10 @@ import { CREATURE_HEIGHT, CREATURE_LABELS, creatureStats, isCreatureKind } from 
 import { MESHY_CREATURES, MeshyCreature } from './MeshyCreature.ts';
 import type { NetCreature, NetState } from '../net/Network.ts';
 
-/** Até essa distância (m) do jogador, a criatura mostra a ficha: nome, vida, dano, velocidade e alcance. */
-const INFO_RANGE = 10;
+/** Clique com a mira numa criatura até essa distância (m) a seleciona; a ficha some se ela passar disso. */
+const SELECT_RANGE = 60;
+/** Raio (m, na escala 1) do cilindro usado para acertar a criatura com a mira. */
+const SELECT_RADIUS = 0.6;
 
 /** Modelo desenhado de uma criatura (ver MeshyCreature). */
 interface CreatureModel {
@@ -40,8 +42,41 @@ interface View {
 /** Desenha as criaturas do mapa (estado vem do servidor) e toca as animações de andar e atacar. */
 export class RemoteCreatures {
   private views = new Map<string, View>();
+  /** Criatura selecionada (clique com a mira nela): só ela mostra a ficha. */
+  private selected: string | null = null;
 
-  constructor(private scene: Scene) {}
+  constructor(private scene: Scene) {
+    // Clique com o mouse preso: seleciona a criatura na mira, ou desfaz a seleção se não houver nenhuma.
+    window.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && document.pointerLockElement) this.selected = this.aimedAt();
+    });
+  }
+
+  /** Criatura viva mais perto na linha da mira (centro da tela), até SELECT_RANGE. */
+  private aimedAt(): string | null {
+    const cam = this.scene.activeCamera;
+    if (!cam) return null;
+    const o = cam.globalPosition;
+    const d = cam.getForwardRay(1).direction;
+    const flat = Math.hypot(d.x, d.z);
+    let best: string | null = null;
+    let bestT = SELECT_RANGE;
+    for (const [id, v] of this.views) {
+      if (!v.alive) continue;
+      const p = v.character.root.position;
+      const scale = v.character.root.scaling.y;
+      // Ponto da mira mais perto do eixo da criatura (no plano), depois confere a altura nesse ponto.
+      const t = flat > 1e-4 ? ((p.x - o.x) * d.x + (p.z - o.z) * d.z) / (flat * flat) : 0;
+      if (t < 0 || t > bestT) continue;
+      const dist = Math.hypot(o.x + d.x * t - p.x, o.z + d.z * t - p.z);
+      if (dist > SELECT_RADIUS * scale) continue;
+      const y = o.y + d.y * t;
+      if (y < p.y - 0.2 || y > p.y + CREATURE_HEIGHT * scale + 0.2) continue;
+      best = id;
+      bestT = t;
+    }
+    return best;
+  }
 
   /** Chamado a cada atualização de estado do servidor. */
   onState(state: NetState) {
@@ -74,6 +109,7 @@ export class RemoteCreatures {
         v.bar.dispose(false, true);
         v.info.dispose(false, true);
         this.views.delete(id);
+        if (this.selected === id) this.selected = null;
       }
     }
   }
@@ -83,16 +119,20 @@ export class RemoteCreatures {
     return [...this.views.values()].filter((v) => v.alive).map((v) => v.character.root.position);
   }
 
-  /** Chamado a cada quadro. `near` é a posição do jogador: a ficha aparece só quando ele está perto. */
+  /** Chamado a cada quadro. `near` é a posição do jogador: a ficha da selecionada some se ela ficar longe. */
   update(dt: number, near?: { x: number; y: number; z: number }) {
     const k = Math.min(1, dt * 12);
-    for (const v of this.views.values()) {
+    const sel = this.selected ? this.views.get(this.selected) : undefined;
+    if (sel && !sel.alive) this.selected = null;
+    for (const [id, v] of this.views) {
       const root = v.character.root;
       root.setEnabled(v.alive);
       v.ice.setEnabled(v.alive && v.frozen);
       v.bar.setEnabled(v.alive && v.aggro);
       v.info.setEnabled(
-        v.alive && !!near && Math.hypot(near.x - root.position.x, near.z - root.position.z) < INFO_RANGE,
+        id === this.selected &&
+          v.alive &&
+          (!near || Math.hypot(near.x - root.position.x, near.z - root.position.z) < SELECT_RANGE),
       );
       if (!v.alive) continue;
       const px = root.position.x;

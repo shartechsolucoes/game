@@ -5,14 +5,14 @@
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { biomeWeights, createRng, groundHeight, insideDigSphere, type LevelLayout } from '@ambar/shared';
-import { grassFieldProto } from './Grass.ts';
+import { ROAD_PREFIX } from './Trails.ts';
+import { FIELD_FADE, FIELD_LOD_SWITCH, FIELD_RADIUS, fieldKeep, grassFieldProto } from './Grass.ts';
 
 /** Lado (m) do bloco e até onde (m) há grama. */
 const CHUNK = 8;
-const VIEW = 44;
-/** Tufos por m² perto da câmera. */
-const DENSITY = 20;
-const FAR_SHARE = 0.14;
+const VIEW = FIELD_FADE.end;
+/** Tufos por m² perto da câmera (ao longe, menos: FIELD_FADE em Grass.ts). Poucos e largos (FIELD_RADIUS): metade dos tufos e um terço menos triângulos que 20 tufos estreitos, cobrindo o mesmo chão. */
+const DENSITY = 9;
 /** Tempo (ms) por quadro para semear blocos novos. */
 const BUDGET_MS = 8;
 /** Grama só acima disto (m sobre o mar: abaixo é praia) e em chão mais plano que isto. */
@@ -25,6 +25,32 @@ const BIOME_STEP = 2;
 const SINK = 0.03;
 /** Perto de um corte do editor, o tufo só nasce se o chão existe nele e em volta (a beira do buraco é arredondada). */
 const DIG_REACH = 0.5;
+/**
+ * Até onde (fração da meia largura do ponto) o gramado fica fora das trilhas: a terra e as pedrinhas da beira (a faixa
+ * desenhada em Trails.ts vai um pouco além, mas a última parte é só a borda esmaecida).
+ */
+const TRAIL_EDGE = 1.12;
+/** Nas estradas de pedra, a faixa toda (as pedras vão até a beira). */
+const ROAD_EDGE = 1.3;
+/** Pontos seguidos da mesma trilha mais longe que isso (m) não se ligam (o mesmo MAX_LINK de Trails.ts). */
+const TRAIL_LINK = 8;
+
+/** Trechos das trilhas de terra e das estradas de pedra (pares de pontos seguidos da mesma passada) com o raio livre. */
+function trailSegments(layout: LevelLayout): { ax: number; az: number; bx: number; bz: number; r: number }[] {
+  const out: { ax: number; az: number; bx: number; bz: number; r: number }[] = [];
+  const last = new Map<string, { x: number; z: number; radius: number }>();
+  for (const p of layout.trails ?? []) {
+    const edge = p.kind.startsWith(ROAD_PREFIX) ? ROAD_EDGE : TRAIL_EDGE;
+    // Ponto solto (passada de um clique só) também limpa a grama.
+    out.push({ ax: p.x, az: p.z, bx: p.x, bz: p.z, r: p.radius * edge });
+    const prev = last.get(p.kind);
+    if (prev && Math.hypot(p.x - prev.x, p.z - prev.z) <= TRAIL_LINK)
+      out.push({ ax: prev.x, az: prev.z, bx: p.x, bz: p.z, r: Math.max(prev.radius, p.radius) * edge });
+    last.set(p.kind, p);
+  }
+  return out;
+}
+
 const AROUND = [
   [1, 0],
   [-1, 0],
@@ -32,9 +58,8 @@ const AROUND = [
   [0, -1],
 ] as const;
 
-/** Até aqui (m) o bloco usa as lâminas finas; depois, o molde leve com FAR_FIRST dos tufos, caindo até FAR_SHARE. */
-const NEAR_UNTIL = 14;
-const FAR_FIRST = 0.5;
+/** Meia diagonal (m) do bloco: o ponto dele mais perto ou mais longe da câmera. */
+const HALF_DIAGONAL = CHUNK * Math.SQRT1_2;
 
 interface FieldChunk {
   near: Mesh | null;
@@ -87,6 +112,22 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       const k = j * n + i;
       return (field[k] * (1 - a) + field[k + 1] * a) * (1 - b) + (field[k + n] * (1 - a) + field[k + n + 1] * a) * b;
     };
+    // Trilhas de terra e estradas de pedra que passam perto do bloco: o gramado não nasce em cima.
+    const roads = trailSegments(layout).filter(
+      (s) =>
+        Math.min(s.ax, s.bx) - s.r < x0 + CHUNK &&
+        Math.max(s.ax, s.bx) + s.r > x0 &&
+        Math.min(s.az, s.bz) - s.r < z0 + CHUNK &&
+        Math.max(s.az, s.bz) + s.r > z0,
+    );
+    const onRoad = (x: number, z: number) =>
+      roads.some((s) => {
+        const dx = s.bx - s.ax;
+        const dz = s.bz - s.az;
+        const len2 = dx * dx + dz * dz;
+        const t = len2 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / len2)) : 0;
+        return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < s.r;
+      });
     const cuts = (layout.dug ?? []).some(
       (d) => Math.abs(d.x - c.x) < CHUNK + (d.radius ?? 1) * 2 && Math.abs(d.z - c.z) < CHUNK + (d.radius ?? 1) * 2,
     );
@@ -113,6 +154,7 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       const f = lerp(floresta, bn, BIOME_STEP, x, z);
       const green = lerp(campos, bn, BIOME_STEP, x, z) + f;
       if (pick > green * green) continue;
+      if (roads.length && onRoad(x, z)) continue;
       const y = lerp(ground, gn, GROUND_STEP, x, z);
       if (y < sea + MIN_ABOVE_SEA + (tone - 0.5) * 1.2 || y > 34) continue;
       const d = GROUND_STEP;
@@ -129,7 +171,7 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
         if (dug(0, 0) || AROUND.some(([ax, az]) => dug(ax, az))) continue;
       }
       // Quina ou buraquinho debaixo do tufo: parte dele ficaria no ar.
-      const r = 0.26;
+      const r = FIELD_RADIUS * 1.08;
       const loose = AROUND.some(([ax, az]) => {
         const px = Math.min(x0 + CHUNK, Math.max(x0, x + ax * r));
         const pz = Math.min(z0 + CHUNK, Math.max(z0, z + az * r));
@@ -156,6 +198,8 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
     }
     const matrixData = new Float32Array(matrices);
     const colorData = new Float32Array(colors);
+    // Ordem em que os tufos somem com a distância (o shader encolhe cada um quando a fração passa por ele).
+    const rankData = new Float32Array(c.count).map((_, i) => (i + 0.5) / c.count);
     const fill = (mesh: Mesh | null, lod: 'near' | 'far') => {
       if (!mesh) {
         mesh = grassFieldProto(scene, lod).clone(`gramado-${lod}-${c.cx},${c.cz}`);
@@ -166,6 +210,7 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       }
       mesh.thinInstanceSetBuffer('matrix', matrixData, 16, true);
       mesh.thinInstanceSetBuffer('color', colorData, 4, true);
+      mesh.thinInstanceSetBuffer('grassRank', rankData, 1, true);
       mesh.thinInstanceRefreshBoundingInfo(true);
       return mesh;
     };
@@ -176,7 +221,7 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
 
   const refresh = (px: number, pz: number) => {
     // Relevo ou cortes novos: refaz os blocos aos poucos, sem tirar os que estão na tela.
-    const now = [layout.heightmap?.data, layout.dug, layout.dug?.length];
+    const now = [layout.heightmap?.data, layout.dug, layout.dug?.length, layout.trails, layout.trails?.length];
     if (now.some((v, i) => v !== seen[i])) {
       seen = now;
       version++;
@@ -191,14 +236,15 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
         if (chunks.has(key)) continue;
         const x = (cx + 0.5) * CHUNK;
         const z = (cz + 0.5) * CHUNK;
-        if (Math.hypot(x - px, z - pz) > VIEW) continue;
+        // O bloco nasce antes de o canto dele entrar na vista (senão aparece de uma vez, quadrado).
+        if (Math.hypot(x - px, z - pz) > VIEW + HALF_DIAGONAL) continue;
         chunks.set(key, { near: null, far: null, count: 0, x, z, cx, cz, version: -1 });
       }
     }
     queue = [];
     for (const [key, c] of chunks) {
       const dist = Math.hypot(c.x - px, c.z - pz);
-      if (dist > VIEW + CHUNK * 1.5) {
+      if (dist > VIEW + HALF_DIAGONAL + CHUNK) {
         c.near?.dispose();
         c.far?.dispose();
         chunks.delete(key);
@@ -206,12 +252,15 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       }
       if (c.version !== version) queue.push(c);
       if (!c.near || !c.far || !c.count) continue;
-      const close = dist < NEAR_UNTIL;
-      c.near.setEnabled(close);
-      c.far.setEnabled(!close && dist <= VIEW);
-      if (close) continue;
-      const t = Math.min(1, Math.max(0, (dist - NEAR_UNTIL) / (VIEW - NEAR_UNTIL)));
-      const want = Math.max(1, Math.round(c.count * (FAR_FIRST + (FAR_SHARE - FAR_FIRST) * t)));
+      // Só desenha os tufos que o ponto mais perto do bloco ainda mostra (o shader some com os demais aos poucos).
+      const want = Math.min(c.count, Math.ceil(c.count * fieldKeep(Math.max(0, dist - HALF_DIAGONAL)) + 1));
+      // Os dois moldes ficam ligados no bloco que a troca atravessa: o shader escolhe tufo a tufo.
+      const { at, band } = FIELD_LOD_SWITCH;
+      const near = dist - HALF_DIAGONAL < at + band / 2;
+      const far = dist + HALF_DIAGONAL > at - band / 2 && want > 1;
+      c.near.setEnabled(near);
+      c.far.setEnabled(far);
+      if (c.near.thinInstanceCount !== want) c.near.thinInstanceCount = want;
       if (c.far.thinInstanceCount !== want) c.far.thinInstanceCount = want;
     }
     queue.sort((a, b) => Math.hypot(b.x - px, b.z - pz) - Math.hypot(a.x - px, a.z - pz)); // o mais perto sai primeiro

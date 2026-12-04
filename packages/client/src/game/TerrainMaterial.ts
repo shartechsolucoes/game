@@ -11,7 +11,7 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import type { Scene } from '@babylonjs/core/scene';
 import type { UniformBuffer } from '@babylonjs/core/Materials/uniformBuffer';
-import { biomeMap, type Heightmap, type LevelLayout } from '@ambar/shared';
+import { biomeMap, lavaAt, type Heightmap, type LevelLayout } from '@ambar/shared';
 
 const TEX = '/assets/camada1/textures';
 /** Metros por repetição da grama e da areia. A rocha usa três repetições (perto, média e longe), no próprio shader. */
@@ -85,7 +85,9 @@ class TriplanarPlugin extends MaterialPluginBase {
     // pintura do editor: vermelho = terra, verde = grama, azul = rocha, vermelho + verde = caminho;
     // mapa da água (terrainWater: nível em R e G, B = tem água): chão abaixo do nível vira areia molhada (pedra na
     // encosta), então a margem e o fundo não mostram grama debaixo d'água;
-    // terrainShade: sombra dos vales e luz das cristas (mesmo retângulo dos biomas).
+    // terrainShade: sombra dos vales e luz das cristas (mesmo retângulo dos biomas);
+    // lava: máscara do mapa da Camada 1 (lavaAt, canal G do terrainShade) no chão pouco inclinado, com crosta escura e
+    // brilho próprio (terrainLava soma em finalEmissive).
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `
         uniform sampler2D terrainGround;
@@ -94,6 +96,7 @@ class TriplanarPlugin extends MaterialPluginBase {
         uniform sampler2D terrainWater;
         uniform sampler2D terrainBiome;
         uniform sampler2D terrainShade;
+        float terrainLava = 0.0;
         vec3 terrainTri(sampler2D t, vec3 p, vec3 w) {
           return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z;
         }
@@ -134,7 +137,8 @@ class TriplanarPlugin extends MaterialPluginBase {
           vec2 suv = vec2((pw.x - terrainBiomeBox.x) * terrainBiomeBox.z, (pw.z - terrainBiomeBox.y) * terrainBiomeBox.w);
           bool inside = suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0;
           vec4 bw = inside ? texture2D(terrainBiome, suv) : vec4(0.0);
-          float hollow = inside ? texture2D(terrainShade, suv).r : 0.5;
+          vec4 shadeT = inside ? texture2D(terrainShade, suv) : vec4(0.5, 0.0, 0.5, 1.0);
+          float hollow = shadeT.r;
 
           float beachEdge = 1.7 + (patchy - 0.5) * 2.0;
           float nearSea = 1.0 - smoothstep(terrainParams.y + beachEdge - 1.0, terrainParams.y + beachEdge, pw.y);
@@ -179,12 +183,12 @@ class TriplanarPlugin extends MaterialPluginBase {
             mossy *= 1.0 - bw.g;
           }
           if (bw.a > 0.0) {
-            vec3 ashC = paint3(vec3(0.09, 0.07, 0.07), vec3(0.2, 0.16, 0.15), vec3(0.34, 0.27, 0.24), 0.45 + (grit - 0.5) * 0.4 + (blade - 0.5) * 0.8 + (patchy - 0.5) * 0.7);
+            vec3 ashC = paint3(vec3(0.1, 0.075, 0.07), vec3(0.24, 0.18, 0.16), vec3(0.4, 0.3, 0.25), 0.45 + (grit - 0.5) * 0.4 + (blade - 0.5) * 0.8 + (patchy - 0.5) * 0.7);
             topC = mix(topC, ashC, bw.a);
             lipC = mix(lipC, ashC, bw.a);
-            rockLo = mix(rockLo, vec3(0.06, 0.045, 0.05), bw.a);
-            rockMd = mix(rockMd, vec3(0.2, 0.16, 0.15), bw.a);
-            rockHi = mix(rockHi, vec3(0.46, 0.35, 0.29), bw.a);
+            rockLo = mix(rockLo, vec3(0.14, 0.08, 0.06), bw.a);
+            rockMd = mix(rockMd, vec3(0.42, 0.27, 0.19), bw.a);
+            rockHi = mix(rockHi, vec3(0.72, 0.5, 0.36), bw.a);
             mossy *= 1.0 - bw.a;
           }
           float crag = smoothstep(30.0, 85.0, pw.y + (patchy - 0.5) * 30.0) * (1.0 - bw.b) * (1.0 - bw.a) * (1.0 - bw.g);
@@ -242,8 +246,20 @@ class TriplanarPlugin extends MaterialPluginBase {
               surfaceAlbedo = mix(surfaceAlbedo, vec3(0.93, 0.97, 0.97), max(edge * 0.75, trail * 0.3 * max(0.0, -wave)));
             }
           }
+          terrainLava = 0.0;
+          if (shadeT.g > 0.05) {
+            float lv = smoothstep(0.35, 0.65, shadeT.g) * smoothstep(0.8, 0.9, nW.y);
+            float crust = smoothstep(0.55, 0.75, stone + (patchy - 0.5) * 0.6);
+            float flow = clamp(wob + sin(terrainParams.z * 0.8 + pw.x * 0.05 + pw.z * 0.04) * 0.25, 0.0, 1.0);
+            vec3 lavaC = mix(mix(vec3(1.0, 0.42, 0.06), vec3(1.0, 0.78, 0.25), flow), vec3(0.16, 0.08, 0.06), crust * 0.7);
+            surfaceAlbedo = mix(surfaceAlbedo, lavaC, lv);
+            terrainLava = lv * (1.0 - crust * 0.7);
+          }
           surfaceAlbedo = pow(max(surfaceAlbedo, vec3(0.0)), vec3(2.2));
         }
+      `,
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+        finalEmissive += vec3(1.0, 0.36, 0.05) * terrainLava * 0.9;
       `,
     };
   }
@@ -294,8 +310,8 @@ let biomeTexture: RawTexture | null = null;
 let shadeTexture: RawTexture | null = null;
 let biomeBox: [number, number, number, number] = [0, 0, 1, 1];
 
-/** Quanto cada ponto está abaixo (escuro) ou acima (claro) da média em volta, em duas larguras (~24 e ~80 m). */
-function reliefShade(hm: Heightmap, cols: number, rows: number, step: number): Uint8Array {
+/** R e B: quanto cada ponto está abaixo (escuro) ou acima (claro) da média em volta (~24 e ~80 m); G: lava (lavaAt). */
+function reliefShade(hm: Heightmap, cols: number, rows: number, step: number, minX: number, minZ: number): Uint8Array {
   const h = new Float32Array(cols * rows);
   const skip = step / hm.cell;
   for (let j = 0; j < rows; j++) {
@@ -331,7 +347,8 @@ function reliefShade(hm: Heightmap, cols: number, rows: number, step: number): U
       const k = j * cols + i;
       const d = (h[k] - near(i, j)) / 9 + (h[k] - wide(i, j)) / 34;
       const v = 0.5 + Math.max(-0.5, Math.min(0.5, d * 0.5));
-      px[k * 4] = px[k * 4 + 1] = px[k * 4 + 2] = Math.round(v * 255);
+      px[k * 4] = px[k * 4 + 2] = Math.round(v * 255);
+      px[k * 4 + 1] = lavaAt(minX + i * step, minZ + j * step) * 255;
       px[k * 4 + 3] = 255;
     }
   }
@@ -347,7 +364,7 @@ export function setTerrainBiomes(scene: Scene, layout: LevelLayout | undefined):
   biomeTexture?.dispose();
   shadeTexture?.dispose();
   if (!hm) {
-    shadeTexture = RawTexture.CreateRGBATexture(new Uint8Array([128, 128, 128, 255]), 1, 1, scene, false, false);
+    shadeTexture = RawTexture.CreateRGBATexture(new Uint8Array([128, 0, 128, 255]), 1, 1, scene, false, false);
     biomeTexture = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene, false, false);
     biomeBox = [0, 0, 1, 1];
     return;
@@ -371,7 +388,7 @@ export function setTerrainBiomes(scene: Scene, layout: LevelLayout | undefined):
     Texture.BILINEAR_SAMPLINGMODE,
   );
   shadeTexture = RawTexture.CreateRGBATexture(
-    reliefShade(hm, map.cols, map.rows, map.step),
+    reliefShade(hm, map.cols, map.rows, map.step, map.minX, map.minZ),
     map.cols,
     map.rows,
     scene,

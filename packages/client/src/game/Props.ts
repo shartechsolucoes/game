@@ -79,6 +79,26 @@ async function loadIslands(scene: Scene, layout: LevelLayout): Promise<void> {
   });
 }
 
+/**
+ * LOD dos modelos de cenário: a partir de `far` × altura (m) da câmera usa a versão leve (`.longe.glb`, ~10% dos
+ * triângulos), e além de PROP_CULL_DISTANCE não desenha (a névoa já apagou). Sem isso, centenas de árvores e arbustos
+ * de 30 a 60 mil triângulos iam inteiros para a GPU mesmo a 200 m.
+ */
+const PROP_FAR_HEIGHTS = 7;
+const PROP_FAR_MIN = 30;
+const PROP_CULL_DISTANCE = 300;
+
+/** Liga a versão de longe (mesma ordem de malhas) e o corte por distância ao molde de um tipo de cenário. */
+function addPropLod(template: CharacterTemplate, far: CharacterTemplate | null, height: number): void {
+  const swap = Math.max(PROP_FAR_MIN, height * PROP_FAR_HEIGHTS);
+  const pairs = far && far.meshes.length === template.meshes.length;
+  template.meshes.forEach((m, j) => {
+    if (pairs && swap < PROP_CULL_DISTANCE) m.addLODLevel(swap, far.meshes[j]);
+    m.addLODLevel(PROP_CULL_DISTANCE, null);
+  });
+  if (far && !pairs) for (const m of far.meshes) m.dispose();
+}
+
 /** Modelos de cenário prontos: cada tipo carrega uma vez, e os itens são instâncias dele. */
 async function loadProps(scene: Scene, layout: LevelLayout): Promise<void> {
   const list = layout.props ?? [];
@@ -87,6 +107,10 @@ async function loadProps(scene: Scene, layout: LevelLayout): Promise<void> {
     if (!prop) continue;
     const template = await loadCharacterTemplate(scene, `/assets/${prop.dir ?? 'props'}/${prop.file}.glb`);
     if (!template) continue;
+    const far = prop.far
+      ? await loadCharacterTemplate(scene, `/assets/${prop.dir ?? 'props'}/${prop.file}.longe.glb`)
+      : null;
+    addPropLod(template, far, prop.baseScale);
     list
       .filter((q) => q.kind === kind)
       .forEach((q, i) => {
