@@ -27,6 +27,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gravarAlturas } from './layer1-dados.mjs';
+import { aplainarAreas } from './areas-planas-camada1.mjs';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ARQ = join(RAIZ, 'packages', 'shared', 'src', 'layer1-height.json');
@@ -445,6 +446,8 @@ const hm = {
     },
   },
 };
+// Áreas que o usuário pediu planas (assets-src/mapa/areas-planas-camada1.json).
+await aplainarAreas(out, { cols, rows, minX: MUNDO.minX, minZ: MUNDO.minZ, cell: C });
 gravarAlturas(hm, out);
 await writeFile(ARQ, JSON.stringify(hm));
 // Máscara da lava (4 m): maioria das amostras é cratera, ou lava pintada no vulcão ou perto dele.
