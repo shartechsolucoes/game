@@ -15,6 +15,7 @@ import {
   LAYER1_CUT_WATER_REACH,
 } from './constants.ts';
 import { isPickupKind, isPickupSize } from './pickups.ts';
+import { SUBTERRA, SUBTERRA_LAYER, subterraTerrain } from './subterra.ts';
 import { buildCave, type CaveLayout } from './cave.ts';
 import { propColliders, springCaveColliders, springCaves, type SpringCave } from './props.ts';
 import {
@@ -967,6 +968,26 @@ export function layer1ReliefSig(
   return JSON.stringify([terrain ?? [], sculpt ?? [], water]) + JSON.stringify(dugNearWater) + JSON.stringify(dugLow);
 }
 
+/**
+ * Blocos abertos de um mapa de alturas: o retângulo cheio do mapa menos uma margem na borda, sem guardar uma chave por
+ * bloco (eram ~1 milhão de textos no mapa grande). A rocha de verdade vem do relevo e do teto, não daqui.
+ */
+function mapOpenCells(hm: Heightmap): RectCellSet {
+  const maxX = hm.minX + (hm.cols - 1) * hm.cell;
+  const maxZ = hm.minZ + (hm.rows - 1) * hm.cell;
+  const margin = 3; // mantém os blocos abertos longe da borda do mapa
+  const inside = (c: number, lo: number, hi: number) => c > lo + margin && c < hi - margin;
+  let cx0 = Math.ceil(hm.minX / GRID_CELL) - 1;
+  while (!inside((cx0 + 0.5) * GRID_CELL, hm.minX, maxX)) cx0++;
+  let cx1 = Math.floor(maxX / GRID_CELL) + 1;
+  while (!inside((cx1 + 0.5) * GRID_CELL, hm.minX, maxX)) cx1--;
+  let cz0 = Math.ceil(hm.minZ / GRID_CELL) - 1;
+  while (!inside((cz0 + 0.5) * GRID_CELL, hm.minZ, maxZ)) cz0++;
+  let cz1 = Math.floor(maxZ / GRID_CELL) + 1;
+  while (!inside((cz1 + 0.5) * GRID_CELL, hm.minZ, maxZ)) cz1--;
+  return new RectCellSet(cx0, cx1, cz0, cz1);
+}
+
 /** Células abertas da Camada 1, guardadas pelo tamanho do mapa (ver buildLayer1). Ninguém altera o conjunto. */
 let layer1OpenCells: { key: string; cells: Set<string> } | undefined;
 
@@ -986,20 +1007,7 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   // As células abertas (~420 mil chaves) só dependem do tamanho do mapa: montadas uma vez. Refazer a cada edição
   // custava ~70 ms por pincelada no servidor, com a sala parada para todos (e o mesmo no editor do cliente).
   const openKey = `${hm.minX},${hm.minZ},${hm.cols},${hm.rows},${hm.cell}`;
-  if (layer1OpenCells?.key !== openKey) {
-    // Retângulo cheio de blocos abertos, sem guardar uma chave por bloco (eram ~1 milhão de textos no mapa grande).
-    const margin = 3; // mantém os blocos abertos longe da borda do mapa
-    const inside = (c: number, lo: number, hi: number) => c > lo + margin && c < hi - margin;
-    let cx0 = Math.ceil(hm.minX / GRID_CELL) - 1;
-    while (!inside((cx0 + 0.5) * GRID_CELL, hm.minX, maxX)) cx0++;
-    let cx1 = Math.floor(maxX / GRID_CELL) + 1;
-    while (!inside((cx1 + 0.5) * GRID_CELL, hm.minX, maxX)) cx1--;
-    let cz0 = Math.ceil(hm.minZ / GRID_CELL) - 1;
-    while (!inside((cz0 + 0.5) * GRID_CELL, hm.minZ, maxZ)) cz0++;
-    let cz1 = Math.floor(maxZ / GRID_CELL) + 1;
-    while (!inside((cz1 + 0.5) * GRID_CELL, hm.minZ, maxZ)) cz1--;
-    layer1OpenCells = { key: openKey, cells: new RectCellSet(cx0, cx1, cz0, cz1) };
-  }
+  if (layer1OpenCells?.key !== openKey) layer1OpenCells = { key: openKey, cells: mapOpenCells(hm) };
   const openCells = layer1OpenCells.cells;
   // Sem portal de fábrica: hoje só existe a Camada 1. Os portais do editor (custom.portals) valem se o destino existir.
   const portals: Portal[] = [];
@@ -1046,8 +1054,51 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   };
 }
 
-/** Só existe a Camada 1 (as antigas 2 e 3 saíram); `layerId` fica para a camada subterrânea que vem aí. */
+let subterraOpenCells: RectCellSet | undefined;
+
+/**
+ * Subterra (Camada 2): chão e teto do mapa gerado (subterra.ts), sem mar nem portal de fábrica, com as poças de lava
+ * e os coletáveis do gerador mais o que o editor puser. As pinceladas de volume (`dug`) valem por cima do teto.
+ */
+export function buildSubterra(): LevelLayout {
+  const hm = subterraTerrain();
+  subterraOpenCells ??= mapOpenCells(hm);
+  const custom = getLayerCustom(SUBTERRA_LAYER);
+  const extras = editorExtras(custom);
+  const maxX = hm.minX + (hm.cols - 1) * hm.cell;
+  const maxZ = hm.minZ + (hm.rows - 1) * hm.cell;
+  return {
+    radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
+    openCells: subterraOpenCells,
+    rocks: (custom.rocks ?? []).map((r) => ({
+      x: r.x,
+      z: r.z,
+      radius: r.radius ?? 1,
+      height: r.height ?? 1.2,
+      y: r.y,
+      yaw: r.yaw,
+      kind: r.kind,
+    })),
+    pillars: (custom.pillars ?? []).map((p) => ({ x: p.x, z: p.z, radius: p.radius ?? 1.4, height: p.height ?? 12 })),
+    ...extras,
+    pickups: [...SUBTERRA.coletaveis, ...extras.pickups],
+    lavaPools: SUBTERRA.lava.map((p) => ({ x: p.x, z: p.z, radius: p.radius, height: 0.5 })),
+    rooms: [],
+    portals: resolvePortals(custom, []),
+    heightmap: { ...hm },
+    tunnels: custom.tunnels ?? [],
+    terrain: custom.terrain,
+    surfacePaint: custom.surfacePaint ?? [],
+    sculpt: custom.sculpt ?? [],
+    dug: custom.dug ?? [],
+  };
+}
+
+/**
+ * Layout de uma camada. A Camada 1 é a ilha; a 2 (Subterra) já se monta, mas ainda não está em PORTAL_LAYERS
+ * (ninguém entra nela até o cliente desenhar o teto). Qualquer outro número dá a Camada 1.
+ */
 export function buildLayout(layerId: number, opts: BuildLayoutOptions = {}): LevelLayout {
-  void layerId;
+  if (layerId === SUBTERRA_LAYER) return buildSubterra();
   return buildLayer1(opts);
 }

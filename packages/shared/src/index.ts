@@ -5,6 +5,7 @@ export * from './spells.ts';
 export * from './combat.ts';
 export * from './messages.ts';
 export * from './level.ts';
+export * from './subterra.ts';
 export * from './movement.ts';
 export * from './terrain.ts';
 export * from './water.ts';
