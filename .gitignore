@@ -19,6 +19,3 @@ packages/client/public/assets/meshy/gerados/sempre-verde.glb
 
 # Rascunhos temporários
 scripts/.tmp/
-
-# Prévia da Subterra: gerada por scripts/gerar-subterra.mjs
-assets-src/mapa/subterra-previa.png
