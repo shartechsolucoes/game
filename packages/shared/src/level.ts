@@ -16,7 +16,7 @@ import {
 } from './constants.ts';
 import { isPickupKind, isPickupSize } from './pickups.ts';
 import { SUBTERRA, SUBTERRA_LAYER, subterraTerrain } from './subterra.ts';
-import { buildCave, type CaveLayout } from './cave.ts';
+import { buildCave, cavePortalSpot, caveRoomDug, type CaveLayout } from './cave.ts';
 import { propColliders, springCaveColliders, springCaves, type SpringCave } from './props.ts';
 import {
   DIG_EXTENT,
@@ -70,6 +70,8 @@ export interface Portal {
   targetLayer: number;
   /** Direção para onde o portal "olha" (para dentro da gruta), quando ele fica encostado numa parede. */
   yaw?: number;
+  /** Altura (m) perto da qual fica o chão do portal (sala debaixo do morro); sem ela, o relevo (ver portalFloor). */
+  y?: number;
 }
 
 /**
@@ -107,6 +109,11 @@ export interface LevelLayout {
    * sem `radius`, é um bloco de 1 m cavado (formato antigo).
    */
   dug?: DugEdit[];
+  /**
+   * Cortes fixos do mapa, aplicados antes de `dug` e fora do editor (que reescreve `dug` com as próprias edições):
+   * a sala da caverna da Camada 1 (caveRoomDug).
+   */
+  fixedDug?: DugEdit[];
   /** Blocos abertos (caminháveis) da malha, por chave "cx,cz". Tudo fora disso é rocha sólida. */
   openCells: Set<string>;
   rocks: CircleCollider[];
@@ -259,10 +266,10 @@ export interface PlacedPortal {
 }
 
 /**
- * Camadas que existem hoje: o destino de um portal é uma delas. As antigas 2 (Ilhas Suspensas) e 3 (Cânion) saíram;
- * portais salvos que levavam a elas são ignorados (resolvePortals).
+ * Camadas que existem hoje: o destino de um portal é uma delas. A 1 é a ilha e a 2 é a Subterra (as antigas Ilhas
+ * Suspensas e o Cânion saíram); portais salvos que levavam à 3 são ignorados (resolvePortals).
  */
-export const PORTAL_LAYERS: readonly number[] = [1];
+export const PORTAL_LAYERS: readonly number[] = [1, SUBTERRA_LAYER];
 
 /** Camada válida para entrar: a pedida, se existe, senão a 1 (ex.: jogador que saiu do jogo numa camada removida). */
 export function existingLayer(layerId: unknown): number {
@@ -313,6 +320,8 @@ export interface LayerCustomData {
   creatures?: { x: number; z: number; kind?: string; scale?: number; y?: number }[];
   /** Blocos abertos a mais pelo modo construtor, como pares [cx, cz]. */
   openCells: [number, number][];
+  /** Marca da linha salva da Subterra no banco (o id 2 era das Ilhas Suspensas; ver loadLayerCustom no servidor). */
+  mundo?: string;
   /** Posições do portal e do mercador quando o mapa vem pronto (substitui a caverna semente). */
   portal?: Vec2;
   merchant?: Vec2;
@@ -1009,8 +1018,11 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   const openKey = `${hm.minX},${hm.minZ},${hm.cols},${hm.rows},${hm.cell}`;
   if (layer1OpenCells?.key !== openKey) layer1OpenCells = { key: openKey, cells: mapOpenCells(hm) };
   const openCells = layer1OpenCells.cells;
-  // Sem portal de fábrica: hoje só existe a Camada 1. Os portais do editor (custom.portals) valem se o destino existir.
-  const portals: Portal[] = [];
+  // Portal de fábrica: o fundo da sala da caverna leva à Subterra (quando ela está aberta). Os portais do editor
+  // (custom.portals), se a lista existir, ficam no lugar dos de fábrica.
+  const portals: Portal[] = PORTAL_LAYERS.includes(SUBTERRA_LAYER)
+    ? [{ ...cavePortalSpot(base.cave), radius: PORTAL_RADIUS, targetLayer: SUBTERRA_LAYER }]
+    : [];
   return {
     radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
     openCells,
@@ -1039,8 +1051,10 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
     heightmap: hm,
     seaLevel: hm.seaLevel,
     // Sala da caverna (fixa) + túneis que o editor cavou (ex.: minhoca na parede). Sem repetir a sala.
+    // A sala da caverna é feita de cortes fixos (fixedDug); os módulos de túnel antigos dela não entram mais, nem as
+    // cópias salvas deles.
+    fixedDug: caveRoomDug(base.cave),
     tunnels: [
-      ...base.tiles,
       ...(custom.tunnels ?? []).filter(
         (t) => typeof t.yaw === 'number' && !base.tiles.some((b) => Math.hypot(b.x - t.x, b.z - t.z) < 0.01),
       ),
@@ -1055,6 +1069,43 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
 }
 
 let subterraOpenCells: RectCellSet | undefined;
+let subterraPortal: { x: number; z: number; yaw: number } | undefined;
+
+/** Distância (m) do centro do Salão da Chegada ao portal de volta para a Camada 1. */
+const SUBTERRA_PORTAL_DIST = 12;
+/** Raio (m) em volta do portal que precisa de chão plano e teto alto (o modelo tem 4,5 m). */
+const SUBTERRA_PORTAL_CLEAR = 3;
+
+/**
+ * Portal da Subterra de volta à Camada 1: no Salão da Chegada (a origem), a SUBTERRA_PORTAL_DIST do centro, na direção
+ * em que o chão em volta é plano e o teto mais alto, virado para o centro (quem chega olha para o salão).
+ */
+function subterraPortalSpot(hm: Heightmap): { x: number; z: number; yaw: number } {
+  const ceil = hm.ceilingData!;
+  const at = (x: number, z: number) => {
+    const i = Math.round((x - hm.minX) / hm.cell);
+    const j = Math.round((z - hm.minZ) / hm.cell);
+    const k = j * hm.cols + i;
+    return { g: hm.data[k] / 100, c: ceil[k] / 100 };
+  };
+  const center = at(0, 0).g;
+  let best = { x: 0, z: SUBTERRA_PORTAL_DIST, yaw: Math.PI, score: -Infinity };
+  for (let n = 0; n < 48; n++) {
+    const ang = (n / 48) * Math.PI * 2;
+    const px = Math.sin(ang) * SUBTERRA_PORTAL_DIST;
+    const pz = Math.cos(ang) * SUBTERRA_PORTAL_DIST;
+    let score = Infinity;
+    for (let dz = -SUBTERRA_PORTAL_CLEAR; dz <= SUBTERRA_PORTAL_CLEAR; dz++) {
+      for (let dx = -SUBTERRA_PORTAL_CLEAR; dx <= SUBTERRA_PORTAL_CLEAR; dx++) {
+        if (Math.hypot(dx, dz) > SUBTERRA_PORTAL_CLEAR) continue;
+        const p = at(px + dx, pz + dz);
+        score = Math.min(score, p.c - p.g - 4 * Math.abs(p.g - center));
+      }
+    }
+    if (score > best.score) best = { x: px, z: pz, yaw: ang + Math.PI, score };
+  }
+  return { x: best.x, z: best.z, yaw: best.yaw };
+}
 
 /**
  * Subterra (Camada 2): chão e teto do mapa gerado (subterra.ts), sem mar nem portal de fábrica, com as poças de lava
@@ -1063,6 +1114,7 @@ let subterraOpenCells: RectCellSet | undefined;
 export function buildSubterra(): LevelLayout {
   const hm = subterraTerrain();
   subterraOpenCells ??= mapOpenCells(hm);
+  subterraPortal ??= subterraPortalSpot(hm);
   const custom = getLayerCustom(SUBTERRA_LAYER);
   const extras = editorExtras(custom);
   const maxX = hm.minX + (hm.cols - 1) * hm.cell;
@@ -1084,7 +1136,7 @@ export function buildSubterra(): LevelLayout {
     pickups: [...SUBTERRA.coletaveis, ...extras.pickups],
     lavaPools: SUBTERRA.lava.map((p) => ({ x: p.x, z: p.z, radius: p.radius, height: 0.5 })),
     rooms: [],
-    portals: resolvePortals(custom, []),
+    portals: resolvePortals(custom, [{ ...subterraPortal, radius: PORTAL_RADIUS, targetLayer: 1 }]),
     heightmap: { ...hm },
     tunnels: custom.tunnels ?? [],
     terrain: custom.terrain,

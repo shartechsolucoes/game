@@ -589,6 +589,36 @@ export function tunnelAt(level: LevelLayout, x: number, z: number, feetY: number
   return undefined;
 }
 
+/**
+ * Chão (m) de um portal ou de quem chega por ele em (x,z): o topo de rocha, com altura livre para o corpo em cima,
+ * mais perto de `near` (padrão: o relevo). Na sala da caverna da Camada 1, debaixo do morro, o portal passa a altura
+ * da sala em `near`; na Subterra o relevo já é o chão da caverna.
+ */
+export function portalFloor(level: LevelLayout, x: number, z: number, near?: number): number {
+  const tunnel = tunnelAt(level, x, z, near ?? -1e4);
+  if (tunnel) return tunnel.y;
+  const g = groundHeight(level, x, z);
+  const want = near ?? g;
+  const spans = solidSpans(level, x, z);
+  let best: number | undefined;
+  for (let n = 0; n < spans.length; n++) {
+    const free = (n + 1 < spans.length ? spans[n + 1].lo : Infinity) - spans[n].hi;
+    if (free < PLAYER_HEIGHT) continue;
+    if (best === undefined || Math.abs(spans[n].hi - want) < Math.abs(best - want)) best = spans[n].hi;
+  }
+  return best ?? g;
+}
+
+/** Vão livre (m) acima do chão de um portal (ver portalFloor): até a rocha de cima, ou Infinity a céu aberto. */
+export function portalClearance(level: LevelLayout, x: number, z: number, near?: number): number {
+  const tunnel = tunnelAt(level, x, z, near ?? -1e4);
+  if (tunnel) return TUNNEL_HEIGHT;
+  const floor = portalFloor(level, x, z, near);
+  let top = Infinity;
+  for (const sp of solidSpans(level, x, z)) if (sp.lo > floor + 0.1) top = Math.min(top, sp.lo);
+  return top - floor;
+}
+
 /** Chão onde pisa quem está na altura `feetY`: dentro do túnel é o piso dele; fora, o relevo normal. */
 export function walkFloor(level: LevelLayout, x: number, z: number, feetY: number): number {
   return tunnelAt(level, x, z, feetY)?.y ?? digFloor(level, x, z, feetY);
@@ -769,10 +799,13 @@ export const SMOOTH_BAND = 0.45;
 /** Meia altura padrão (fração do raio) de cada pincelada de Elevar e Rebaixar. */
 export const VOLUME_STEP = 0.3;
 
-/** Operações de volume do nível, na ordem. Sem `kind` é o corte de rocha da Remover bloco. */
-export function editShapes(level: Pick<LevelLayout, 'dug'>): EditShape[] {
+/**
+ * Operações de volume do nível, na ordem: os cortes fixos do mapa (fixedDug) e depois as edições (dug). Sem `kind` é
+ * o corte de rocha da Remover bloco.
+ */
+export function editShapes(level: Pick<LevelLayout, 'dug' | 'fixedDug'>): EditShape[] {
   const out: EditShape[] = [];
-  for (const d of level.dug ?? []) {
+  for (const d of level.fixedDug?.length ? [...level.fixedDug, ...(level.dug ?? [])] : (level.dug ?? [])) {
     if (!d.radius) continue;
     const r = d.radius;
     const base = { x: d.x, y: d.y ?? 0, z: d.z, radius: r, v: 1, cap: DIG_FLOOR, sx: 0, sz: 0 };
@@ -850,7 +883,9 @@ export const digSpheres = editShapes;
 
 const shapeCache = new WeakMap<object, EditShape[]>();
 function shapesOf(level: LevelLayout): EditShape[] {
-  const list = level.dug;
+  // Guardadas pela lista de edições (o editor e o servidor trocam a lista inteira a cada edição); sem edições, pela
+  // dos cortes fixos.
+  const list = level.dug?.length ? level.dug : level.fixedDug;
   if (!list || !list.length) return [];
   let sp = shapeCache.get(list);
   if (!sp) {

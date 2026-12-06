@@ -46,9 +46,19 @@ function loadPortalModel(scene: Scene): Promise<Mesh[]> {
 /**
  * Portal entre camadas: o portal rúnico do Meshy, virado para `yaw` (o +Z local aponta para o espaço aberto), com
  * uma luz verde do redemoinho. Atravessar troca de camada; (x, z) é o mesmo ponto que o gatilho do servidor usa.
+ * `room` é o vão livre acima do chão (sala de túnel, teto de caverna): o portal encolhe para caber nele.
  */
-export function createPortalVisual(scene: Scene, x: number, z: number, _radius: number, yaw = 0, y = 0): TransformNode {
+export function createPortalVisual(
+  scene: Scene,
+  x: number,
+  z: number,
+  _radius: number,
+  yaw = 0,
+  y = 0,
+  room = Infinity,
+): TransformNode {
   const holder = new TransformNode(`portal-${x}-${z}`, scene);
+  holder.scaling.setAll(Math.min(1, (room - 0.15) / PORTAL_MODEL_HEIGHT));
   // O editor acha este portal por aqui para movê-lo ou removê-lo ao vivo (descartar o holder leva junto o que está nele).
   holder.metadata = { item: 'portal', x, z };
   holder.position.set(x, y, z);

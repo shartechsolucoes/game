@@ -43,6 +43,8 @@ const SURFACE_COLORS: Record<string, Rgb> = {
 /** Fundo do radar e do mapa: o que existe além do chão em cada camada (rocha, céu, poeira). */
 const BACKGROUNDS: Record<number, { inner: string; outer: string }> = {
   1: { inner: 'rgba(46, 150, 175, 0.95)', outer: 'rgba(24, 100, 130, 0.95)' },
+  // Subterra: rocha escura em volta dos salões (o minimapa próprio da caverna ainda falta).
+  2: { inner: 'rgba(34, 30, 40, 0.95)', outer: 'rgba(18, 16, 22, 0.95)' },
 };
 
 export interface Landmark {

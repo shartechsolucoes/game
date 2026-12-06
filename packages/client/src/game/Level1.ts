@@ -24,8 +24,12 @@ import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
 import { createTunnelModules } from './Pieces.ts';
 import { updateStoneBridges } from './StoneBridge.ts';
+import { caveMaterial, caveVertexColor } from './CaveMaterial.ts';
 import {
   caveOffset,
+  ceilingHeight,
+  portalClearance,
+  portalFloor,
   LAYER_CEILING,
   buildLayer1,
   createRng,
@@ -289,8 +293,11 @@ const voxelChunks = new Map<string, { sig: string; mesh: Mesh | null }>();
 
 /** Raio (m) em volta da câmera desenhado em voxels; além dele fica a malha simples (createFarTerrain). */
 const VOXEL_VIEW = 160;
+/** Raio dos voxels na Subterra: a névoa da caverna esconde tudo além disso, e não há malha de longe. */
+const CAVE_VOXEL_VIEW = 90;
+let voxelView = VOXEL_VIEW;
 /** Pedaço já montado só sai além deste raio: folga para não montar e desmontar quem anda na beira. */
-const VOXEL_KEEP = VOXEL_VIEW + 2 * VOXEL_CHUNK;
+const voxelKeep = () => voxelView + 2 * VOXEL_CHUNK;
 /** A câmera precisa andar isto (m) para a lista de pedaços em volta dela ser refeita. */
 const VOXEL_STREAM_STEP = 4;
 /** Layout e pinceladas atuais (de rebuildLevel1Terrain): os pedaços que entram no raio ao andar usam estes. */
@@ -307,9 +314,11 @@ let streamAt: { x: number; z: number } | undefined;
  */
 function createVoxelTerrain(scene: Scene, layout: LevelLayout): void {
   voxelLayout = layout;
+  voxelView = layout.heightmap?.ceilingData ? CAVE_VOXEL_VIEW : VOXEL_VIEW;
   // O corpo das pontes de pedra é desenhado como modelo (StoneBridge.ts); os pisos (Aplainar) continuam nos voxels,
   // porque nas pontas eles cortam e enchem o chão de verdade. As pontes de madeira (caixas) são só o modelo.
   voxelShapes = editShapes({
+    fixedDug: layout.fixedDug,
     dug: layout.dug?.filter((d) => d.kind !== 'box' && !(isBridgeGroup(d.group) && d.kind === 'add')),
   });
   if (!voxelObserved.has(scene)) {
@@ -354,17 +363,17 @@ function streamVoxels(scene: Scene, force: boolean): void {
   const centerDist = (cx: number, cz: number) =>
     Math.hypot((cx + 0.5) * VOXEL_CHUNK - cam.x, (cz + 0.5) * VOXEL_CHUNK - cam.z);
   const want = new Set<string>();
-  const cx0 = Math.max(Math.floor(hm.minX / VOXEL_CHUNK), Math.floor((cam.x - VOXEL_VIEW) / VOXEL_CHUNK));
-  const cx1 = Math.min(Math.ceil(maxX / VOXEL_CHUNK) - 1, Math.floor((cam.x + VOXEL_VIEW) / VOXEL_CHUNK));
-  const cz0 = Math.max(Math.floor(hm.minZ / VOXEL_CHUNK), Math.floor((cam.z - VOXEL_VIEW) / VOXEL_CHUNK));
-  const cz1 = Math.min(Math.ceil(maxZ / VOXEL_CHUNK) - 1, Math.floor((cam.z + VOXEL_VIEW) / VOXEL_CHUNK));
+  const cx0 = Math.max(Math.floor(hm.minX / VOXEL_CHUNK), Math.floor((cam.x - voxelView) / VOXEL_CHUNK));
+  const cx1 = Math.min(Math.ceil(maxX / VOXEL_CHUNK) - 1, Math.floor((cam.x + voxelView) / VOXEL_CHUNK));
+  const cz0 = Math.max(Math.floor(hm.minZ / VOXEL_CHUNK), Math.floor((cam.z - voxelView) / VOXEL_CHUNK));
+  const cz1 = Math.min(Math.ceil(maxZ / VOXEL_CHUNK) - 1, Math.floor((cam.z + voxelView) / VOXEL_CHUNK));
   for (let cx = cx0; cx <= cx1; cx++) {
-    for (let cz = cz0; cz <= cz1; cz++) if (centerDist(cx, cz) <= VOXEL_VIEW) want.add(`${cx},${cz}`);
+    for (let cz = cz0; cz <= cz1; cz++) if (centerDist(cx, cz) <= voxelView) want.add(`${cx},${cz}`);
   }
   // Pedaços longe (ou, depois de uma edição, fora do raio: estariam velhos) saem.
   for (const [key, chunk] of voxelChunks) {
     const [cx, cz] = key.split(',').map(Number);
-    const gone = chunk.mesh?.isDisposed() || centerDist(cx, cz) > VOXEL_KEEP || (force && !want.has(key));
+    const gone = chunk.mesh?.isDisposed() || centerDist(cx, cz) > voxelKeep() || (force && !want.has(key));
     if (!gone) continue;
     chunk.mesh?.dispose(false, false);
     voxelChunks.delete(key);
@@ -449,6 +458,10 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
   const ox = x0 - VOXEL;
   const oz = z0 - VOXEL;
   const ground = new Float32Array(nx * nz);
+  // Subterra: base do teto de rocha em cada ponto (Infinity = céu aberto). Rocha = abaixo do chão ou acima do teto,
+  // a mesma regra de editSpans na física.
+  const cave = !!layout.heightmap?.ceilingData;
+  const ceil = cave ? new Float32Array(nx * nz) : undefined;
   let lo = Infinity;
   let hi = -Infinity;
   for (let k = 0; k < nz; k++) {
@@ -457,6 +470,10 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
       ground[k * nx + i] = g;
       lo = Math.min(lo, g);
       hi = Math.max(hi, g);
+      if (!ceil) continue;
+      const c = ceilingHeight(layout, ox + i * VOXEL, oz + k * VOXEL);
+      ceil[k * nx + i] = c;
+      if (c < Infinity) hi = Math.max(hi, c);
     }
   }
   for (const s of near) {
@@ -485,8 +502,8 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
     const b = shapeBounds(s);
     return { s, R, lo: b.minY - VOXEL, hi: b.maxY + VOXEL };
   });
-  const field = (x: number, y: number, z: number, g: number) => {
-    let f = g - y;
+  const field = (x: number, y: number, z: number, g: number, c = cave ? ceilingHeight(layout, x, z) : Infinity) => {
+    let f = Math.max(g - y, y - c);
     for (let n = 0; n < reach.length; n++) {
       const { s, R, lo, hi } = reach[n];
       if (Math.abs(x - s.x) > R || Math.abs(z - s.z) > R || y < lo || y > hi) continue;
@@ -500,7 +517,8 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
     for (let j = 0; j < ny; j++) {
       const y = minY + j * VOXEL;
       const row = (k * ny + j) * nx;
-      for (let i = 0; i < nx; i++) F[row + i] = ground[k * nx + i] - y;
+      if (ceil) for (let i = 0; i < nx; i++) F[row + i] = Math.max(ground[k * nx + i] - y, y - ceil[k * nx + i]);
+      else for (let i = 0; i < nx; i++) F[row + i] = ground[k * nx + i] - y;
     }
   }
   // Na ordem das edições: cada uma age sobre o resultado das anteriores (igual a editSpans na física).
@@ -616,6 +634,11 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
         cellVert[cidx(i, j, k)] = positions.length / 3;
         positions.push(x, y, z);
         normals.push(nrm[0], nrm[1], nrm[2]);
+        if (cave) {
+          uvs.push(...rockUv(x, y, z, nrm[0], nrm[1], nrm[2]));
+          colors.push(...caveVertexColor(x, y, z, nrm[0], nrm[1], nrm[2]));
+          continue;
+        }
         const open = nrm[1] > 0.75 && y > topAt(x, z) - 0.6;
         uvs.push(...(glbUv ? glbUv(x, y, z, open) : rockUv(x, y, z, nrm[0], nrm[1], nrm[2])));
         const shade =
@@ -691,6 +714,11 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
   data.uvs = uvs;
   data.indices = indices;
   data.applyToMesh(mesh);
+  if (cave) {
+    mesh.material = caveMaterial(scene);
+    mesh.isPickable = false;
+    return mesh;
+  }
   // Com o GLB carregado, o volume usa o material da montanha (mesma textura de pedra) e não as cores por vértice.
   // Cor por vértice só como marca para o material: vermelho 0,98 = dentro do morro (abaixo do relevo), sem grama;
   // verde 0,98 = leito de vale cheio (areia, igual ao fundo desenhado fora do terreno de voxels).
@@ -738,6 +766,13 @@ export function rebuildLevel1Terrain(scene: Scene, layout: LevelLayout): void {
   createDigMesh(scene, layout, openDugColumns(layout));
   mark('blocos cavados');
   const hm = layout.heightmap;
+  // Subterra: só os voxels (com o teto), as obras e os túneis; sem pintura do chão, malha de longe nem mar.
+  if (hm?.ceilingData) {
+    createVoxelTerrain(scene, layout);
+    updateStoneBridges(scene, layout);
+    rebuildTunnels(scene, layout);
+    return;
+  }
   if (hm) {
     terrainMaterial(scene, layout.seaLevel ?? 0);
     // Pintura do chão (Terra, Grama, Rocha, Caminho): o material do terreno lê o mapa de pintura.
@@ -903,7 +938,7 @@ function farHeight(layout: LevelLayout, touch: EditShape[], x: number, z: number
  * de voxels por cima deles já estão montados (senão abriria um buraco para o céu enquanto eles carregam).
  */
 function updateFarTiles(cam: { x: number; z: number }): void {
-  const inside = VOXEL_VIEW - VOXEL_CHUNK;
+  const inside = voxelView - VOXEL_CHUNK;
   for (const t of farTiles.values()) {
     if (!t.mesh) continue;
     const covered =
@@ -974,7 +1009,15 @@ export function buildLevel1(scene: Scene): LevelLayout {
   if (layout.trees?.length) void loadTrees(scene, layout, createRng(11));
 
   for (const portal of layout.portals) {
-    createPortalVisual(scene, portal.x, portal.z, portal.radius, portal.yaw, groundHeight(layout, portal.x, portal.z));
+    createPortalVisual(
+      scene,
+      portal.x,
+      portal.z,
+      portal.radius,
+      portal.yaw,
+      portalFloor(layout, portal.x, portal.z, portal.y),
+      portalClearance(layout, portal.x, portal.z, portal.y),
+    );
   }
   return layout;
 }
@@ -1356,6 +1399,11 @@ export function drawnFloorAt(x: number, z: number, y: number, above = 1): number
     if (hit.hit && hit.pickedPoint && (best === undefined || hit.pickedPoint.y > best)) best = hit.pickedPoint.y;
   }
   return best;
+}
+
+/** Cena em que drawnFloorAt procura o chão desenhado (a Subterra usa o mesmo terreno de voxels). */
+export function setVoxelFloorScene(scene: Scene): void {
+  level1Scene = scene;
 }
 
 /** Malhas do chão além dos pedaços de voxels (dig-vox-*): blocos cavados. */

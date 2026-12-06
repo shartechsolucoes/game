@@ -41,6 +41,7 @@ import {
   MAIN_QUEST,
   QUEST_ORDER,
   existingLayer,
+  portalFloor,
   QUESTS,
   buildQuestState,
   buildXpState,
@@ -373,7 +374,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (arrival) {
       player.x = arrival.x;
       player.z = arrival.z;
-      player.y = groundHeight(this.level, arrival.x, arrival.z);
+      // portalFloor: na sala da caverna da Camada 1 o chão é o piso do túnel, debaixo do morro.
+      player.y = portalFloor(this.level, arrival.x, arrival.z, arrival.y);
       player.yaw = arrival.yaw;
     }
 
@@ -396,7 +398,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       // da mesma coluna; se nem lá fica livre, volta ao nascimento.
       if (bodyInRock(this.level, player.x, player.y, player.z)) {
         const top = walkFloor(this.level, player.x, player.z, 1e4);
-        if (Number.isFinite(top) && !bodyInRock(this.level, player.x, top, player.z)) {
+        // Coluna toda de rocha (parede da Subterra) dá topo "sem fim": não vale.
+        if (Number.isFinite(top) && top < 1e3 && !bodyInRock(this.level, player.x, top, player.z)) {
           player.y = top;
         } else {
           player.x = spawnX;
@@ -1285,7 +1288,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   }
 
   /** Ponto ao lado do portal que leva de volta a `fromLayer`, fora do raio que dispara a troca de camada. */
-  private portalArrival(fromLayer: unknown): { x: number; z: number; yaw: number } | null {
+  private portalArrival(fromLayer: unknown): { x: number; z: number; yaw: number; y?: number } | null {
     if (typeof fromLayer !== 'number') return null;
     const portal = this.level.portals.find((p) => p.targetLayer === fromLayer);
     if (!portal) return null;
@@ -1294,7 +1297,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     for (const dist of [portal.radius + 3.6, portal.radius + 2.6, portal.radius + 1.6]) {
       const s: MoveState = {
         x: portal.x + Math.sin(yaw) * dist,
-        y: 0,
+        y: portalFloor(this.level, portal.x + Math.sin(yaw) * dist, portal.z + Math.cos(yaw) * dist, portal.y),
         z: portal.z + Math.cos(yaw) * dist,
         vy: 0,
         grounded: true,
@@ -1304,12 +1307,13 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       const x0 = s.x;
       const z0 = s.z;
       resolveCollisions(s, this.level);
-      if (Math.abs(s.x - x0) < 0.01 && Math.abs(s.z - z0) < 0.01) return { x: s.x, z: s.z, yaw };
+      if (Math.abs(s.x - x0) < 0.01 && Math.abs(s.z - z0) < 0.01) return { x: s.x, z: s.z, yaw, y: portal.y };
     }
     return {
       x: portal.x + Math.sin(yaw) * (portal.radius + 0.3),
       z: portal.z + Math.cos(yaw) * (portal.radius + 0.3),
       yaw,
+      y: portal.y,
     };
   }
 

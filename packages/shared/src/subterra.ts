@@ -4,7 +4,7 @@
 import type { Heightmap } from './level.ts';
 import subterraRaw from './subterra.json';
 
-/** Id da Subterra. Ainda fora de PORTAL_LAYERS: entra quando o cliente desenhar o teto e a caverna levar até ela. */
+/** Id da Subterra. Entra-se pelo portal no fundo da caverna da Camada 1 (cavePortalSpot) e volta-se pelo do Salão da Chegada. */
 export const SUBTERRA_LAYER = 2;
 
 /** Bioma de um ponto: f fungos, r raízes, c cristais de âmbar, l lava, x rocha. */

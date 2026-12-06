@@ -2,7 +2,7 @@
 // próprios, ver tunnelAt em terrain.ts). A rampa é esculpida no mapa de alturas, então a física e o visual
 // seguem o mesmo chão. Tudo sai do mapa de alturas do GLB e de constantes, igual no servidor e no cliente.
 import { TUNNEL_LENGTH } from './constants.ts';
-import type { TunnelModule } from './level.ts';
+import type { DugEdit, TunnelModule } from './level.ts';
 
 /** Boca da caverna, em metros a partir do nascimento (escolhida no mapa: a boca escura da textura). */
 export const CAVE_MOUTH = { x: 372, z: -199.5 }; // 1,5x a posição antiga (248, -133): o mapa cresceu 1,5x
@@ -18,6 +18,62 @@ const ROOM_ROWS = 4;
 /** Largura de um módulo, para os módulos se encostarem (a meia-largura do túnel é 0,85 m). */
 const TILE_WIDTH = 1.7;
 
+/** Raio (m) de cada corte da sala da caverna: chão plano de ~3,8 m de raio e teto 5,2 m acima dele no meio. */
+const ROOM_CUT_RADIUS = 4;
+/** Centros dos cortes da sala, em metros além do fim da rampa: o primeiro encosta na rampa, o último é o fundo. */
+const ROOM_CUTS_ALONG = [3.5, 7];
+/** Centros (m a partir da boca) das pinceladas que alisam a rampa; a última termina pouco depois do fim dela. */
+const RAMP_STROKES_ALONG = [3, 6.5, 10];
+/** Meia largura (m) da rampa alisada e altura (m) livre acima do piso no meio dela. */
+const RAMP_STROKE_RADIUS = 2;
+const RAMP_STROKE_HEIGHT = 4;
+/** Fração do raio entre o centro do corte e o chão dele (DIG_FLOOR em terrain.ts). */
+const CUT_FLOOR = 0.3;
+
+/**
+ * Sala da caverna no fim da rampa, debaixo do morro: cortes de rocha (os mesmos da ferramenta Remover do editor, com
+ * chão reto) no nível do fim da rampa. Entram como cortes fixos (LevelLayout.fixedDug), antes das edições.
+ * Substitui a sala antiga de módulos de túnel, em que a física de hoje não entrava (parede na boca da sala).
+ */
+export function caveRoomDug(cave: CaveLayout): DugEdit[] {
+  const ux = Math.sin(cave.yaw);
+  const uz = Math.cos(cave.yaw);
+  const slope = cave.drop / cave.length;
+  // Rampa alisada e alargada: a do mapa de alturas tem só 2,2 m e termina em dentes de 0,75 m (a grade), que
+  // prendiam quem subia da sala. Aplainar inclinado (kind 'ramp', o da estrada), subindo em direção à boca.
+  const ramp: DugEdit[] = RAMP_STROKES_ALONG.map((a) => ({
+    x: cave.x + ux * a,
+    z: cave.z + uz * a,
+    y: cave.floor + cave.drop - slope * a,
+    radius: RAMP_STROKE_RADIUS,
+    kind: 'ramp',
+    yaw: cave.yaw + Math.PI,
+    delta: slope,
+    height: RAMP_STROKE_HEIGHT,
+  }));
+  const room = ROOM_CUTS_ALONG.map((a) => ({
+    x: cave.x + ux * (cave.length + a),
+    z: cave.z + uz * (cave.length + a),
+    y: cave.floor + CUT_FLOOR * ROOM_CUT_RADIUS,
+    radius: ROOM_CUT_RADIUS,
+  }));
+  return [...ramp, ...room];
+}
+
+/**
+ * Portal da caverna para a Subterra: no fundo da sala (centro do último corte), virado para a rampa. Quem chega da
+ * Subterra nasce na frente dele, na sala, olhando para a saída. `y` é o chão da sala (o relevo ali é o topo do morro).
+ */
+export function cavePortalSpot(cave: CaveLayout): { x: number; z: number; yaw: number; y: number } {
+  const along = cave.length + ROOM_CUTS_ALONG[ROOM_CUTS_ALONG.length - 1];
+  return {
+    x: cave.x + Math.sin(cave.yaw) * along,
+    z: cave.z + Math.cos(cave.yaw) * along,
+    yaw: cave.yaw + Math.PI,
+    y: cave.floor,
+  };
+}
+
 /** Layout da caverna que o cliente também usa para cortar e desenhar a rampa. */
 export interface CaveLayout {
   /** Boca (início da rampa), em metros relativos ao nascimento. */
@@ -28,6 +84,8 @@ export interface CaveLayout {
   length: number;
   halfWidth: number;
   drop: number;
+  /** Altura (m) do chão no fim da rampa (e da sala). */
+  floor: number;
 }
 
 export interface CaveGrid {
@@ -114,7 +172,7 @@ export function buildCave(g: CaveGrid): { cave: CaveLayout; tiles: TunnelModule[
   }
 
   return {
-    cave: { x: mx, z: mz, yaw, length: RAMP_LENGTH, halfWidth: CAVE_RAMP_HALF_WIDTH, drop: RAMP_DROP },
+    cave: { x: mx, z: mz, yaw, length: RAMP_LENGTH, halfWidth: CAVE_RAMP_HALF_WIDTH, drop: RAMP_DROP, floor },
     tiles,
     data,
   };

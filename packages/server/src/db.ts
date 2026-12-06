@@ -3,7 +3,14 @@
 // Se o banco não estiver acessível, o mercador fica desativado mas o resto do jogo continua.
 
 import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
-import { ITEMS, STARTING_PEPITAS, type ItemKey, type LayerCustomData, type ShopCatalogItem } from '@ambar/shared';
+import {
+  ITEMS,
+  STARTING_PEPITAS,
+  SUBTERRA_LAYER,
+  type ItemKey,
+  type LayerCustomData,
+  type ShopCatalogItem,
+} from '@ambar/shared';
 
 /** Preços do mercador; nome e descrição vêm do catálogo de itens (`ITEMS` no shared). */
 const PRICES: Partial<Record<ItemKey, { buyPrice: number; sellPrice: number }>> = {
@@ -138,17 +145,42 @@ export async function initDatabase(): Promise<void> {
   }
 }
 
+/**
+ * O id 2 era das antigas Ilhas Suspensas e hoje é a Subterra. A linha 2 de layer_custom só vale como Subterra com esta
+ * marca (gravada a cada salvamento da camada 2); a antiga, sem ela, é ignorada e, no primeiro salvamento da Subterra,
+ * copiada para LEGACY_LAYER2_ID antes de ser substituída. Nada é apagado.
+ */
+const SUBTERRA_MARK = 'subterra';
+const LEGACY_LAYER2_ID = 1002;
+/** Posições salvas na camada 2 antes disto são das Ilhas Suspensas: o jogador volta a nascer na Camada 1. */
+const SUBTERRA_OPENED_AT = new Date('2026-12-06T00:00:00-03:00');
+
 /** Mapa salvo da camada, ou null se o banco está fora ou ainda não há registro. */
 export async function loadLayerCustom(layerId: number): Promise<Partial<LayerCustomData> | null> {
   if (!pool) return null;
   const [rows] = await pool.query<RowDataPacket[]>('SELECT data FROM layer_custom WHERE layer_id = ?', [layerId]);
   const raw = rows[0]?.data as string | undefined;
-  return raw ? (JSON.parse(raw) as Partial<LayerCustomData>) : null;
+  const data = raw ? (JSON.parse(raw) as Partial<LayerCustomData>) : null;
+  if (data && layerId === SUBTERRA_LAYER && data.mundo !== SUBTERRA_MARK) {
+    console.log('[db] linha 2 de layer_custom é das antigas Ilhas Suspensas: ignorada na Subterra.');
+    return null;
+  }
+  return data;
 }
 
 /** Grava (ou substitui) o mapa da camada. Lança erro se o banco não está disponível. */
 export async function saveLayerCustom(layerId: number, data: Partial<LayerCustomData>): Promise<void> {
   if (!pool) throw new Error('Banco indisponível');
+  if (layerId === SUBTERRA_LAYER) {
+    data = { ...data, mundo: SUBTERRA_MARK };
+    // Guarda a linha antiga (sem a marca) noutro id antes de gravar a Subterra por cima.
+    await pool.query(
+      `INSERT IGNORE INTO layer_custom (layer_id, data)
+       SELECT ?, data FROM layer_custom
+       WHERE layer_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.mundo')) IS NULL`,
+      [LEGACY_LAYER2_ID, SUBTERRA_LAYER],
+    );
+  }
   await pool.query(
     'INSERT INTO layer_custom (layer_id, data) VALUES (?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)',
     [layerId, JSON.stringify(data)],
@@ -180,10 +212,12 @@ export async function savePosition(playerName: string, pos: SavedPosition): Prom
 export async function loadPosition(playerName: string): Promise<SavedPosition | null> {
   if (!pool) return null;
   const [rows] = await pool.query<RowDataPacket[]>(
-    'SELECT layer_id, x, y, z, yaw, view_mode FROM player_position WHERE player_name = ?',
+    'SELECT layer_id, x, y, z, yaw, view_mode, updated_at FROM player_position WHERE player_name = ?',
     [playerName],
   );
   const r = rows[0];
+  // Parou nas antigas Ilhas Suspensas (mesmo id da Subterra): como se não houvesse posição salva.
+  if (r && r.layer_id === SUBTERRA_LAYER && new Date(r.updated_at) < SUBTERRA_OPENED_AT) return null;
   return r
     ? { layerId: r.layer_id, x: r.x, y: r.y, z: r.z, yaw: r.yaw, view: r.view_mode === 'first' ? 'first' : 'third' }
     : null;

@@ -43,6 +43,9 @@ import {
   PICKUP_SIZE_KINDS,
   type PickupSize,
   PORTAL_LAYERS,
+  SUBTERRA_LAYER,
+  portalClearance,
+  portalFloor,
   PORTAL_RADIUS,
   PROPS,
   PROP_KINDS,
@@ -1035,7 +1038,15 @@ export class Editor {
       if (!ghost) {
         // Portal de verdade: o mesmo visual do nível (e o servidor teleporta ao entrar no raio dele).
         root.dispose();
-        return createPortalVisual(this.scene, x, z, PORTAL_RADIUS, extra.yaw ?? 0, groundHeight(this.level, x, z));
+        return createPortalVisual(
+          this.scene,
+          x,
+          z,
+          PORTAL_RADIUS,
+          extra.yaw ?? 0,
+          portalFloor(this.level, x, z),
+          portalClearance(this.level, x, z),
+        );
       }
       // Prévia: elipse da passagem, círculo do raio que dispara a troca e uma linha para onde ele olha (+Z local).
       const disc = MeshBuilder.CreateDisc('editor-portal-ghost', { radius: 0.5, tessellation: 32 }, this.scene);
@@ -1219,7 +1230,8 @@ export class Editor {
     if (this.terrainDirty && performance.now() - this.lastRebuild >= TERRAIN_REBUILD_MS) {
       this.terrainDirty = false;
       this.lastRebuild = performance.now();
-      if (this.layerId === 1) rebuildLevel1Terrain(this.scene, this.level);
+      // Camada 1 e Subterra: terreno de voxels (a Subterra com o teto de rocha).
+      if (this.layerId === 1 || this.layerId === SUBTERRA_LAYER) rebuildLevel1Terrain(this.scene, this.level);
       // A remontagem prende a página; o soltar do botão só chega depois dela. Sem isto, o tempo preso contava como
       // botão segurado e um clique virava duas pinceladas (a segunda mais funda, no buraco recém-aberto).
       this.lastDigAt = performance.now();
