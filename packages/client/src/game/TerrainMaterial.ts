@@ -11,7 +11,9 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import type { Scene } from '@babylonjs/core/scene';
 import type { UniformBuffer } from '@babylonjs/core/Materials/uniformBuffer';
-import { biomeMap, lavaAt, type Heightmap, type LevelLayout } from '@ambar/shared';
+import { biomeMap, lavaAt, SLOPE_DEG, type Heightmap, type LevelLayout } from '@ambar/shared';
+
+export { SLOPE_DEG };
 
 const TEX = '/assets/camada1/textures';
 /** Metros por repetição da grama e da areia. A rocha usa três repetições (perto, média e longe), no próprio shader. */
@@ -21,7 +23,6 @@ const TILE = 3.2;
  * cinza); até `barranco`, terra com tufos; até `cascalho`, pedra solta; acima, paredão em lajes. A troca é suave em
  * ±SLOPE_BLEND graus, e a borda ondula um pouco com ruído para não sair uma linha reta.
  */
-export const SLOPE_DEG = { plano: 30, barranco: 40, cascalho: 52 };
 const SLOPE_BLEND = 2.5;
 /** Cosseno do ângulo (o shader compara com a normal y), como literal GLSL. */
 const cosDeg = (deg: number) => Math.cos((deg * Math.PI) / 180).toFixed(4);
@@ -29,11 +30,39 @@ const cosDeg = (deg: number) => Math.cos((deg * Math.PI) / 180).toFixed(4);
 const slopeStep = (deg: number, v: string) =>
   `smoothstep(${cosDeg(deg + SLOPE_BLEND)}, ${cosDeg(deg - SLOPE_BLEND)}, ${v})`;
 
+const LAVA_GLSL = `
+        float lavaHash(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
+        float lavaBubble(vec2 p, float t) {
+          vec2 c = floor(p / 3.5);
+          vec2 f = p / 3.5 - c;
+          float h = 0.0;
+          for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+              vec2 cc = c + vec2(float(dx), float(dz));
+              float r = lavaHash(cc);
+              vec2 o = vec2(lavaHash(cc + 7.3), lavaHash(cc + 3.1)) * 0.7 + 0.15;
+              float per = 2.5 + r * 3.0;
+              float ph = fract(t / per + r * 9.0);
+              float grow = smoothstep(0.0, 0.8, ph) * (1.0 - smoothstep(0.85, 0.92, ph));
+              float rad = 0.22 + 0.25 * r;
+              float d = length(f - vec2(float(dx), float(dz)) - o) / (rad * (0.4 + 0.6 * grow));
+              h = max(h, step(0.45, lavaHash(cc + 1.7)) * grow * max(0.0, 1.0 - d * d));
+            }
+          }
+          return h;
+        }
+        float lavaHeave(vec2 p, float t) {
+          return 0.18 * sin(t * 0.9 + p.x * 0.23 + sin(p.y * 0.17 + t * 0.4) * 1.6)
+            + 0.12 * sin(t * 1.4 - p.y * 0.31 + p.x * 0.07)
+            + 0.55 * lavaBubble(p, t);
+        }
+`;
+
 class TriplanarPlugin extends MaterialPluginBase {
   constructor(
     material: PBRMaterial,
-    private ground: Texture,
-    private rock: Texture,
+    readonly ground: Texture,
+    readonly rock: Texture,
     private seaLevel: number,
     public paint: DynamicTexture,
     /** Retângulo do mapa de pintura no mundo: minX, minZ, 1/largura, 1/profundidade. */
@@ -41,13 +70,16 @@ class TriplanarPlugin extends MaterialPluginBase {
     /** Nível da água em cada ponto (ver setTerrainWater): o chão abaixo dele vira leito molhado. */
     public water: RawTexture,
     public waterBox: [number, number, number, number],
+    /** Material da malha de longe: some dentro do raio em que os voxels já estão prontos (setFarTerrainCut). */
+    private far = false,
   ) {
-    super(material, 'TerrainTriplanar', 200, { TERRAIN_TRIPLANAR: false });
+    super(material, 'TerrainTriplanar', 200, { TERRAIN_TRIPLANAR: false, TERRAIN_FAR: false });
     this._enable(true);
   }
 
   prepareDefines(defines: MaterialDefines): void {
     defines['TERRAIN_TRIPLANAR'] = true;
+    defines['TERRAIN_FAR'] = this.far;
   }
 
   getClassName(): string {
@@ -55,14 +87,7 @@ class TriplanarPlugin extends MaterialPluginBase {
   }
 
   getSamplers(samplers: string[]): void {
-    samplers.push(
-      'terrainGround',
-      'terrainRock',
-      'terrainPaint',
-      'terrainWater',
-      'terrainBiome',
-      'terrainShade',
-    );
+    samplers.push('terrainGround', 'terrainRock', 'terrainPaint', 'terrainWater', 'terrainBiome', 'terrainShade');
   }
 
   getUniforms() {
@@ -72,9 +97,11 @@ class TriplanarPlugin extends MaterialPluginBase {
         { name: 'terrainPaintBox', size: 4, type: 'vec4' },
         { name: 'terrainWaterBox', size: 4, type: 'vec4' },
         { name: 'terrainBiomeBox', size: 4, type: 'vec4' },
+        { name: 'terrainFarCut', size: 1, type: 'float' },
       ],
       fragment:
-        'uniform vec4 terrainParams; uniform vec4 terrainPaintBox; uniform vec4 terrainWaterBox; uniform vec4 terrainBiomeBox;',
+        'uniform vec4 terrainParams; uniform vec4 terrainPaintBox; uniform vec4 terrainWaterBox; uniform vec4 terrainBiomeBox; uniform float terrainFarCut;',
+      vertex: 'uniform vec4 terrainParams; uniform vec4 terrainBiomeBox;',
     };
   }
 
@@ -91,9 +118,28 @@ class TriplanarPlugin extends MaterialPluginBase {
     ubo.setTexture('terrainPaint', this.paint);
     ubo.updateFloat4('terrainWaterBox', ...this.waterBox);
     ubo.setTexture('terrainWater', this.water);
+    ubo.updateFloat('terrainFarCut', this.far ? farCut : 0);
   }
 
   getCustomCode(shaderType: string): { [pointName: string]: string } | null {
+    if (shaderType === 'vertex') {
+      // Lava sobe e desce: ondas lentas e bolhas que incham e estouram (lavaHeave). Só desenho: a física não muda.
+      return {
+        CUSTOM_VERTEX_DEFINITIONS: `
+          uniform sampler2D terrainShade;
+          ${LAVA_GLSL}
+        `,
+        CUSTOM_VERTEX_UPDATE_WORLDPOS: `
+          {
+            vec2 luv = vec2((worldPos.x - terrainBiomeBox.x) * terrainBiomeBox.z, (worldPos.z - terrainBiomeBox.y) * terrainBiomeBox.w);
+            if (luv.x >= 0.0 && luv.x <= 1.0 && luv.y >= 0.0 && luv.y <= 1.0) {
+              float lvV = smoothstep(0.5, 0.6, texture2D(terrainShade, luv).g) * smoothstep(0.9, 0.97, normalize(mat3(finalWorld) * normalUpdated).y);
+              if (lvV > 0.0) worldPos.y += lvV * lavaHeave(worldPos.xz, terrainParams.z);
+            }
+          }
+        `,
+      };
+    }
     if (shaderType !== 'fragment') return null;
     // Sem comentários dentro do GLSL: o Babylon junta as linhas e um ';' num comentário quebra o shader.
     // As cores são escolhidas em sRGB (como numa paleta) e viram lineares no fim: sem isso tudo saía lavado.
@@ -107,8 +153,22 @@ class TriplanarPlugin extends MaterialPluginBase {
     // encosta), então a margem e o fundo não mostram grama debaixo d'água;
     // terrainShade: sombra dos vales e luz das cristas (mesmo retângulo dos biomas);
     // lava: máscara do mapa da Camada 1 (lavaAt, canal G do terrainShade) no chão pouco inclinado, com crosta escura e
-    // brilho próprio (terrainLava soma em finalEmissive).
+    // brilho próprio (terrainLava soma em finalEmissive);
+    // detalhe de perto (kD, até 50 m, fora do chão plano): a mesma textura da rocha em 3,2 m (faces talhadas e vincos)
+    // e 0,85 m (pincelada miúda), senão a pedra pintada em 26 m saía lisa e borrada colada na câmera.
+    // Perto (crisp, até ~70 m) o musgo na rocha tem borda definida e mancha cheia; de longe continua a névoa larga
+    // de 60%, que de perto parecia um véu verde borrado sobre a pedra.
+    // Nos campos e na floresta o cascalho (40° a 52°) é quase só pedra: com metade grama, as fendas dos paredões
+    // viravam línguas de mato subindo a montanha (recusado pelo usuário). O musgo só pega até ~45° (antes o ruído punha
+    // musgo em parede de quase 80°).
+    // Malha de longe (TERRAIN_FAR): dentro do raio terrainFarCut em volta da câmera os voxels já estão na tela, então
+    // ela some ali e nunca aparece na frente deles nem por cima de um corte.
     return {
+      CUSTOM_FRAGMENT_MAIN_BEGIN: `
+        #ifdef TERRAIN_FAR
+        if (length(vPositionW.xz - vEyePosition.xz) < terrainFarCut) discard;
+        #endif
+      `,
       CUSTOM_FRAGMENT_DEFINITIONS: `
         uniform sampler2D terrainGround;
         uniform sampler2D terrainRock;
@@ -116,6 +176,7 @@ class TriplanarPlugin extends MaterialPluginBase {
         uniform sampler2D terrainWater;
         uniform sampler2D terrainBiome;
         uniform sampler2D terrainShade;
+        ${LAVA_GLSL}
         float terrainLava = 0.0;
         vec3 terrainTri(sampler2D t, vec3 p, vec3 w) {
           return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z;
@@ -234,6 +295,9 @@ class TriplanarPlugin extends MaterialPluginBase {
           float beachEdge = 1.7 + (patchy - 0.5) * 2.0;
           float nearSea = 1.0 - smoothstep(terrainParams.y + beachEdge - 1.0, terrainParams.y + beachEdge, pw.y);
           float ny = nW.y + (wob - 0.5) * 0.07 + (rN.r - 0.5) * 0.05 * kN;
+          #ifdef TERRAIN_FAR
+          ny = pow(clamp(ny, 0.0, 1.0), 1.8);
+          #endif
           float flatness = ${slopeStep(SLOPE_DEG.plano, 'ny')};
           float bank = ${slopeStep(SLOPE_DEG.barranco, 'ny')};
           float scree = ${slopeStep(SLOPE_DEG.cascalho, 'ny')};
@@ -285,9 +349,14 @@ class TriplanarPlugin extends MaterialPluginBase {
             vec3 ashC = paint3(vec3(0.1, 0.075, 0.07), vec3(0.24, 0.18, 0.16), vec3(0.4, 0.3, 0.25), 0.45 + (grit - 0.5) * 0.4 + (blade - 0.5) * 0.8 + (patchy - 0.5) * 0.7);
             if (far < 140.0) {
               vec4 cr = terrainSlab4(pw.xz / 2.8 + 3.0);
-              float kc = 1.0 - smoothstep(60.0, 140.0, far);
-              float cline = 1.0 - smoothstep(0.02, 0.06, cr.y);
-              ashC *= mix(1.0, (0.85 + cr.x * 0.3) * (1.0 - 0.55 * cline), kc);
+              float kc = (1.0 - smoothstep(60.0, 140.0, far)) * smoothstep(0.55, 0.85, bw.a);
+              float gap = 1.0 - smoothstep(0.012, 0.03, cr.y);
+              float wall = (1.0 - smoothstep(0.03, 0.07, cr.y)) * (1.0 - gap);
+              float lip = smoothstep(0.06, 0.08, cr.y) * (1.0 - smoothstep(0.08, 0.13, cr.y));
+              float sunk = 1.0 - smoothstep(0.13, 0.35, cr.y);
+              float plate = (0.85 + cr.x * 0.3) * (1.0 - 0.12 * sunk);
+              float shade = (1.0 - 0.85 * gap) * (1.0 - 0.45 * wall) * (1.0 + 0.28 * lip);
+              ashC *= mix(1.0, plate * shade, kc);
             }
             topC = mix(topC, ashC, bw.a);
             lipC = mix(lipC, ashC, bw.a);
@@ -379,26 +448,35 @@ class TriplanarPlugin extends MaterialPluginBase {
               gaps = mix(gaps, (1.0 - 0.2 * shelf) * (1.0 - 0.3 * crack * step(0.5, cMask)), dk);
               redBand = step(0.8, lh) * dk;
             }
-            if (bw.a > 0.01) {
+            if (false) {
               vec3 bX = terrainBasalt(pw.z + warp.x * 0.4, pw.y);
               vec3 bZ = terrainBasalt(pw.x + warp.y * 0.4, pw.y);
               vec3 bt = (bX * w.x + bZ * w.z) / wq;
-              float vk = k * bw.a;
+              float vk = k * smoothstep(0.55, 0.85, bw.a);
               float lines = max(bt.y, bt.z) * (1.0 - smoothstep(80.0, 300.0, far));
               stone = mix(stone, 0.42 + (bt.x - 0.75) * 1.1 + (stone - 0.5) * 0.15, vk);
               gaps = mix(gaps, 1.0 - 0.7 * lines, vk);
             }
+          }
+          float kD = (1.0 - smoothstep(10.0, 50.0, far)) * (1.0 - flatness);
+          if (kD > 0.0) {
+            vec3 dA = terrainTri(terrainRock, (pw + vec3(5.1, 2.3, 8.7)) / 3.2, w);
+            float dB = terrainTri(terrainRock, (pw + vec3(1.7, 6.1, 3.9)) / 0.85, w).b;
+            stone += ((dA.r - 0.5) * 0.5 + (dB - 0.5) * 0.25) * kD;
+            gaps *= mix(1.0, 0.45 + 0.55 * smoothstep(0.05, 0.3, dA.g), kD * 0.9);
           }
           vec3 rockC = paint3(rockLo, rockMd, rockHi, stone) * gaps;
           rockC *= mix(vec3(1.0), vec3(1.05, 0.93, 0.85), redBand);
           if (bw.r > 0.01) {
             vec3 mossC = paint3(vec3(0.12, 0.25, 0.08), vec3(0.24, 0.42, 0.13), vec3(0.42, 0.58, 0.2), 0.5 + (blade - 0.5) * 0.6 + (stone - 0.5) * 0.5);
             float mz = ledge * 2.0 + (patchy - 0.45) * 1.2 + (nW.y - 0.2) * 0.8;
-            rockC = mix(rockC, mossC, bw.r * smoothstep(0.35, 0.7, mz) * 0.85);
+            rockC = mix(rockC, mossC, bw.r * mix(smoothstep(0.35, 0.7, mz), smoothstep(0.5, 0.56, mz), 1.0 - smoothstep(15.0, 70.0, far)) * 0.85);
           }
           float rime = smoothstep(0.15, 0.5, ledge + (nW.y - 0.3) * 0.8 + (patchy - 0.5) * 0.5);
           rockC = mix(rockC, snowC * 0.95, ice * rime * 0.85);
-          float moss = smoothstep(0.52, 0.74, nW.y + (patchy - 0.5) * 0.3 + (stone - 0.5) * 0.3) * mossy * 0.6;
+          float crisp = 1.0 - smoothstep(15.0, 70.0, far);
+          float mossN = nW.y + (patchy - 0.5) * 0.12 + (stone - 0.5) * 0.1;
+          float moss = mix(smoothstep(0.62, 0.76, mossN) * 0.6, smoothstep(0.7, 0.74, mossN) * 0.85, crisp) * mossy;
           rockC = mix(rockC, topC * 0.82, moss);
           float dirtPatch = 0.18 + 0.6 * smoothstep(0.55, 0.75, patchy * 0.6 + grit * 0.4);
           vec3 bankBase = mix(lipC, mix(topC * 0.8, dirtC, dirtPatch), mossy);
@@ -409,10 +487,10 @@ class TriplanarPlugin extends MaterialPluginBase {
           }
           vec3 screeC = rockC;
           if (scree > 0.001 && bank < 0.999) {
-            vec3 dirtS = bankBase * 0.78;
             vec3 rockAvg = paint3(rockLo, rockMd, rockHi, stone);
+            vec3 dirtS = mix(bankBase, rockAvg, 0.65 * mossy) * mix(0.78, 0.82, mossy);
             float kP = 1.0 - smoothstep(18.0, 60.0, far);
-            screeC = mix(dirtS, rockAvg, mix(0.3, 0.5, mossy));
+            screeC = mix(dirtS, rockAvg, mix(0.3, 0.8, mossy));
             if (kP > 0.0) {
               vec4 pb = terrainPebble(pw.xz / 0.5);
               float has = step(0.45, pb.x);
@@ -460,24 +538,62 @@ class TriplanarPlugin extends MaterialPluginBase {
           }
           terrainLava = 0.0;
           if (shadeT.g > 0.05) {
-            float lv = smoothstep(0.35, 0.65, shadeT.g) * smoothstep(0.8, 0.9, nW.y);
-            float crust = smoothstep(0.55, 0.75, stone + (patchy - 0.5) * 0.6);
-            float flow = clamp(wob + sin(terrainParams.z * 0.8 + pw.x * 0.05 + pw.z * 0.04) * 0.25, 0.0, 1.0);
-            vec3 lavaC = mix(mix(vec3(1.0, 0.42, 0.06), vec3(1.0, 0.78, 0.25), flow), vec3(0.16, 0.08, 0.06), crust * 0.7);
+            float lv = smoothstep(0.5, 0.6, shadeT.g) * smoothstep(0.85, 0.93, nW.y);
+            float tm = terrainParams.z;
+            vec2 fp = pw.xz + vec2(sin(tm * 0.11 + pw.z * 0.07), cos(tm * 0.09 + pw.x * 0.06)) * 1.5;
+            float n1 = texture2D(terrainGround, fp * 0.035 + vec2(tm * 0.002, tm * 0.0015)).g;
+            float n2 = texture2D(terrainGround, fp * 0.09 - vec2(tm * 0.004, 0.0)).g;
+            float plate = n1 * 0.75 + n2 * 0.25;
+            float crust = smoothstep(0.46, 0.52, plate);
+            float seam = 1.0 - smoothstep(0.0, 0.025, abs(plate - 0.49));
+            float heat = clamp(0.5 + (n2 - 0.5) * 1.6 + 0.25 * sin(tm * 1.3 + pw.x * 0.21 + pw.z * 0.17), 0.0, 1.0);
+            vec3 molten = mix(vec3(0.75, 0.1, 0.01), vec3(1.0, 0.55, 0.1), heat);
+            vec3 lavaC = mix(molten, vec3(0.07, 0.035, 0.03), crust * (1.0 - seam));
+            float bub = lavaBubble(pw.xz, tm);
+            crust *= 1.0 - smoothstep(0.05, 0.3, bub);
+            lavaC = mix(lavaC, vec3(1.0, 0.7, 0.2), smoothstep(0.4, 0.95, bub));
             surfaceAlbedo = mix(surfaceAlbedo, lavaC, lv);
-            terrainLava = lv * (1.0 - crust * 0.7);
+            terrainLava = lv * max(max(1.0 - crust, seam * 0.8) * (0.7 + 0.6 * heat), bub * 1.5);
           }
           surfaceAlbedo = pow(max(surfaceAlbedo, vec3(0.0)), vec3(2.2));
         }
       `,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
-        finalEmissive += vec3(1.0, 0.36, 0.05) * terrainLava * 0.9;
+        finalEmissive += vec3(1.0, 0.3, 0.04) * terrainLava * 1.3;
       `,
     };
   }
 }
 
 let shared: PBRMaterial | null = null;
+let sharedFar: PBRMaterial | null = null;
+let farPlugin: TriplanarPlugin | null = null;
+/** Material de perto de que o de longe copiou as texturas: se ele for refeito, o de longe também é. */
+let farBase: PBRMaterial | null = null;
+/** Raio (m) em volta da câmera em que a malha de longe não é desenhada (setFarTerrainCut). */
+let farCut = 0;
+
+/** Raio em volta da câmera em que todos os pedaços de voxels já estão prontos: lá a malha de longe some. */
+export function setFarTerrainCut(radius: number): void {
+  farCut = Math.max(0, radius);
+}
+
+/** Material da malha de longe: o mesmo terreno, sem desenhar dentro do raio dos voxels prontos. */
+export function terrainFarMaterial(scene: Scene, seaLevel: number): PBRMaterial {
+  const near = terrainMaterial(scene, seaLevel);
+  if (sharedFar && farBase === near && !sharedFar.isFrozen && scene.materials.includes(sharedFar)) return sharedFar;
+  const mat = new PBRMaterial('terreno-longe', scene);
+  mat.albedoColor = Color3.White();
+  mat.metallic = 0;
+  mat.roughness = near.roughness;
+  mat.backFaceCulling = false;
+  mat.maxSimultaneousLights = 4;
+  const p = plugin!;
+  farPlugin = new TriplanarPlugin(mat, p.ground, p.rock, seaLevel, p.paint, p.paintBox, p.water, p.waterBox, true);
+  sharedFar = mat;
+  farBase = near;
+  return mat;
+}
 
 /** Material de terreno compartilhado (criado uma vez por cena). */
 export function terrainMaterial(scene: Scene, seaLevel: number): PBRMaterial {
@@ -512,16 +628,7 @@ export function terrainMaterial(scene: Scene, seaLevel: number): PBRMaterial {
     Texture.NEAREST_SAMPLINGMODE,
   );
   if (!biomeTexture) setTerrainBiomes(scene, undefined);
-  plugin = new TriplanarPlugin(
-    mat,
-    ground,
-    rock,
-    seaLevel,
-    paintTexture,
-    [0, 0, 1, 1],
-    waterTexture,
-    waterBox,
-  );
+  plugin = new TriplanarPlugin(mat, ground, rock, seaLevel, paintTexture, [0, 0, 1, 1], waterTexture, waterBox);
   shared = mat;
   return mat;
 }
@@ -657,9 +764,10 @@ export function setTerrainWater(
   waterTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
   waterTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
   waterBox = [box.minX, box.minZ, 1 / box.width, 1 / box.depth];
-  if (plugin) {
-    plugin.water = waterTexture;
-    plugin.waterBox = waterBox;
+  for (const pl of [plugin, farPlugin]) {
+    if (!pl) continue;
+    pl.water = waterTexture;
+    pl.waterBox = waterBox;
   }
 }
 
@@ -686,6 +794,7 @@ export function setTerrainPaint(
   if (sig === paintSig) return;
   paintSig = sig;
   plugin.paintBox = [box.minX, box.minZ, 1 / box.width, 1 / box.depth];
+  if (farPlugin) farPlugin.paintBox = plugin.paintBox;
   const ctx = paintTexture.getContext() as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, PAINT_W, PAINT_H);
   const sx = PAINT_W / box.width;

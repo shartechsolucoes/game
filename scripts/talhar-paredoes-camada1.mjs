@@ -236,11 +236,15 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     ];
     console.log(`Edições salvas protegidas: ${protegidos.length}.`);
   } catch {
-    console.error(`Sem o servidor em ${servidor}: não dá para proteger as edições salvas. Suba o servidor e rode de novo.`);
+    console.error(
+      `Sem o servidor em ${servidor}: não dá para proteger as edições salvas. Suba o servidor e rode de novo.`,
+    );
     process.exit(1);
   }
   const { mudou, maxDesce, maxSobe } = talharParedoes(alturas, hm, protegidos);
-  console.log(`Paredões talhados: ${mudou} pontos mudaram, descida máxima ${maxDesce.toFixed(1)} m, subida máxima ${maxSobe.toFixed(1)} m.`);
+  console.log(
+    `Paredões talhados: ${mudou} pontos mudaram, descida máxima ${maxDesce.toFixed(1)} m, subida máxima ${maxSobe.toFixed(1)} m.`,
+  );
   if (!previa) {
     const pasta = join(RAIZ, 'packages', 'server', 'backups');
     await mkdir(pasta, { recursive: true });

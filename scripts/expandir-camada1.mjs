@@ -110,8 +110,7 @@ const cols0 = hm.cols;
 const N = Math.round(LESTE_M / C);
 const cols = cols0 + N;
 const H = new Float32Array(cols * rows);
-for (let j = 0; j < rows; j++)
-  for (let i = 0; i < cols0; i++) H[j * cols + i] = hm.data[j * cols0 + i] / 100;
+for (let j = 0; j < rows; j++) for (let i = 0; i < cols0; i++) H[j * cols + i] = hm.data[j * cols0 + i] / 100;
 
 // Perfil da beira atual, suavizado ao longo da beira (10 m) e dos últimos 3 m, para a emenda não ter listras.
 const EDGE_W = Math.round(10 / C);
@@ -137,7 +136,11 @@ for (let j = 0; j < rows; j++) {
     const coastD = d + (fbm(z / 170 + 3.7, x / 170 - 1.2, 4) - 0.5) * 220;
     const land = 1 - smooth(300, 420, coastD);
     // Planície baixa e ondulada, com uma ou outra baixada (vira lago de vale se ficar abaixo do mar).
-    const landH = sea + 1.8 + 6 * fbm(x / 150, z / 150) - 3.5 * smooth(0.66, 0.78, fbm(x / 120 + 9, z / 120 - 4, 3)) * (1 - desertAt(x, z));
+    const landH =
+      sea +
+      1.8 +
+      6 * fbm(x / 150, z / 150) -
+      3.5 * smooth(0.66, 0.78, fbm(x / 120 + 9, z / 120 - 4, 3)) * (1 - desertAt(x, z));
     const seaH = sea - 1.6 - 7 * smooth(380, 490, coastD);
     const hp = seaH + (landH - seaH) * land;
     const w = smooth(0, 90, d);
@@ -213,8 +216,10 @@ const pontos = [{ x: 0, z: 0, r: 45 }];
 if (hm.portal) pontos.push({ x: hm.portal.x, z: hm.portal.z, r: 15 });
 const custom = JSON.parse(await readFile(CUSTOM, 'utf8'));
 for (const [, v] of Object.entries(custom)) {
-  if (Array.isArray(v)) for (const o of v) if (o && typeof o.x === 'number') pontos.push({ x: o.x, z: o.z, r: (o.radius ?? 2) + 3 });
-  if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.x === 'number') pontos.push({ x: v.x, z: v.z, r: 20 });
+  if (Array.isArray(v))
+    for (const o of v) if (o && typeof o.x === 'number') pontos.push({ x: o.x, z: o.z, r: (o.radius ?? 2) + 3 });
+  if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.x === 'number')
+    pontos.push({ x: v.x, z: v.z, r: 20 });
 }
 const salvos = await savedEdits();
 for (const o of salvos) pontos.push({ x: o.x, z: o.z, r: (o.radius ?? 2) + 3 });

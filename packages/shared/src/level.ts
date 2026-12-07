@@ -147,6 +147,10 @@ export interface LevelLayout {
   creatures?: { x: number; z: number; kind: CreatureKind; scale?: number; y?: number }[];
   /** Poças de lava (só Camada 2): sem colisão, mas causam dano contínuo. */
   lavaPools: CircleCollider[];
+  /** O chão segue a máscara de lava (lavaAt): líquida como água na física. */
+  lavaMask?: boolean;
+  /** Paredões com lajes de pedra (cliffRocks.ts), no desenho e na física. */
+  cliffRocks?: boolean;
   rooms: Room[];
   portals: Portal[];
   /** Pinceladas de superfície do editor (ver applySurfacePaint). */
@@ -1046,6 +1050,8 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
     springCaves: springCaves(custom.surfacePaint),
     solids: [...propColliders(custom.props ?? []), ...springCaveColliders(springCaves(custom.surfacePaint))],
     lavaPools: [],
+    lavaMask: true,
+    cliffRocks: true,
     rooms: [],
     portals: resolvePortals(custom, portals),
     heightmap: hm,

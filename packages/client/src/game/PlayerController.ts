@@ -25,6 +25,8 @@ import {
 } from '@ambar/shared';
 import { Character, type CharacterTemplate, type OneShot } from './CharacterModel.ts';
 import { ActionWatcher } from './CharacterActions.ts';
+import { sound, type Surface } from './Sound.ts';
+import { biomeAt, waterSurfaceAt } from '@ambar/shared';
 import type { NetPlayer } from '../net/Network.ts';
 
 /** Passo fixo da simulação local (s). 60 inputs/s, abaixo do limite do servidor. */
@@ -86,6 +88,8 @@ export class PlayerController {
   private state: MoveState = { x: 0, y: 0, z: 0, vy: 0, grounded: true, yaw: 0, pitch: 0 };
   private prev = { x: 0, y: 0, z: 0 };
   private pending: PlayerInput[] = [];
+  /** Metros andados no chão desde o último passo (som de passos). */
+  private stepDist = 0;
   private seq = 0;
   private keys = new Set<string>();
   private yaw = 0;
@@ -203,9 +207,34 @@ export class PlayerController {
     };
     this.prev = { x: this.state.x, y: this.state.y, z: this.state.z };
     applyInput(this.state, input, input.dt, this.level);
+    this.playMoveSounds(input);
     this.pending.push(input);
     if (this.pending.length > 240) this.pending.shift(); // sem resposta há 4 s: descarta os mais velhos
     return input;
+  }
+
+  /** Passos, pulo e pouso do próprio jogador (só na previsão, nunca na reaplicação da reconciliação). */
+  private playMoveSounds(input: PlayerInput) {
+    const s = this.state;
+    const water = waterSurfaceAt(this.level, s.x, s.z);
+    const inWater = water !== undefined && water > s.y + 0.15; // só com o pé de fato na água
+    if (s.landed) {
+      this.stepDist = 0;
+      return;
+    }
+    if (!s.grounded) return;
+    this.stepDist += Math.hypot(s.x - this.prev.x, s.z - this.prev.z);
+    const stride = input.sprint ? 2.2 : 1.7;
+    if (this.stepDist < stride) return;
+    this.stepDist = 0;
+    let surface: Surface;
+    if (inWater) surface = 'water';
+    else if (this.level.heightmap?.ceilingData) surface = 'rock';
+    else {
+      const b = biomeAt(s.x, s.z);
+      surface = b === 'neve' ? 'snow' : b === 'deserto' ? 'sand' : b === 'vulcao' ? 'rock' : 'ground';
+    }
+    sound.footstep(surface, input.sprint);
   }
 
   /** Recebe o estado autoritativo do servidor para o jogador local. */

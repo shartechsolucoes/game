@@ -43,6 +43,7 @@ import { Hud } from './ui/Hud.ts';
 import type { MinimapPlayer } from './ui/Minimap.ts';
 import { ShopUI } from './ui/ShopUI.ts';
 import { SettingsMenu } from './ui/SettingsMenu.ts';
+import { sound } from './game/Sound.ts';
 import { GraphicsApplier, loadSettings, sanitizeSettings, saveSettings, type GameSettings } from './game/Settings.ts';
 
 const LAYER_LABELS: Record<number, string> = {
@@ -230,6 +231,7 @@ statsLine?.append(` · ${backend === 'webgpu' ? 'WebGPU' : 'WebGL'}`);
 let settingsUser = ''; // dono das configurações: definido ao entrar; antes disso só vale o cache local
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 const applySettings = (s: GameSettings) => {
+  sound.setVolume(s.volume);
   graphics.apply(s);
   player.sensitivity = s.sensitivity;
   if (statsLine) statsLine.hidden = !s.showStats;
@@ -297,7 +299,8 @@ const editorPanel = new EditorPanel((choice) => {
     if (choice.kind && choice.tool === 'tree') editor.setTreeKind(choice.kind as TreeKind);
     if (choice.kind && choice.tool === 'prop') editor.setPropKind(choice.kind);
     if (choice.kind && choice.tool === 'creature') editor.setCreatureKind(choice.kind);
-    if (choice.tool === 'trail') editor.setTrailStyle(choice.kind === 'stone' ? 'stone' : 'dirt');
+    if (choice.tool === 'trail')
+      editor.setTrailStyle(choice.kind === 'stone' || choice.kind === 'wheat' ? choice.kind : 'dirt');
     if (choice.kind && choice.tool === 'pickup') editor.setPickupKind(choice.kind);
     if (choice.kind && choice.tool === 'portal') editor.setPortalTarget(Number(choice.kind));
     editorPanel.setActive(choice.tool, choice.kind);
@@ -362,6 +365,10 @@ function castSpell(spell: SpellDef) {
   player.playAction(spell.anim);
 }
 let accumulator = 0;
+let ambientCave: boolean | null = null;
+// O navegador só libera o áudio depois de um gesto do jogador.
+window.addEventListener('pointerdown', () => sound.unlock());
+window.addEventListener('keydown', () => sound.unlock());
 let idleAngle = 0;
 let nearMerchant = false;
 let shopOpen = false;
@@ -379,6 +386,14 @@ const shop = new ShopUI(
 );
 
 engine.runRenderLoop(() => {
+  // Som ambiente: caverna na Subterra, superfície no resto.
+  {
+    const cave = initialLayerId === SUBTERRA_LAYER;
+    if (cave !== ambientCave) {
+      ambientCave = cave;
+      sound.setAmbient(cave ? 'cave' : 'surface');
+    }
+  }
   const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
 
   if (joined) {
@@ -782,16 +797,26 @@ async function enterLayer(
   });
   net.onPartyInfo((e) => hud.addKill(e.text));
   net.onInventory((s) => inventoryPanel.render(s));
-  net.onPickup((e) => hud.addKill(`+${e.quantity} ${e.label}`));
+  net.onPickup((e) => {
+    hud.addKill(`+${e.quantity} ${e.label}`);
+  });
   net.onQuest((q) => hud.setQuest(q));
   net.onXp((x) => {
     hud.setXp(x);
     inventoryPanel.setXp(x);
   });
-  net.onProjSpawn((e) => effects.spawnRock(e));
-  net.onProjImpact((e) => void effects.rockImpact(e));
-  net.onTreeHit((e) => effects.treeHit(e.x, e.z));
-  net.onTreeFelled((e) => void effects.treeFelled(e));
+  net.onProjSpawn((e) => {
+    effects.spawnRock(e);
+  });
+  net.onProjImpact((e) => {
+    void effects.rockImpact(e);
+  });
+  net.onTreeHit((e) => {
+    effects.treeHit(e.x, e.z);
+  });
+  net.onTreeFelled((e) => {
+    void effects.treeFelled(e);
+  });
   net.onTreeGrown((e) => effects.treeGrown(e.x, e.z));
   net.onTreeSync((e) => e.felled.forEach((t) => effects.treeGone(t.x, t.z)));
   net.onWaterSync((e) => simWater?.apply(e));

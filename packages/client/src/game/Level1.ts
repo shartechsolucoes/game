@@ -10,7 +10,14 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { paintedTexture, waveNormalTexture } from './PaintedTextures.ts';
 import { createGrassField } from './GrassField.ts';
-import { setTerrainBiomes, setTerrainPaint, setTerrainWater, terrainMaterial } from './TerrainMaterial.ts';
+import {
+  setFarTerrainCut,
+  setTerrainBiomes,
+  setTerrainPaint,
+  setTerrainWater,
+  terrainFarMaterial,
+  terrainMaterial,
+} from './TerrainMaterial.ts';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Ray } from '@babylonjs/core/Culling/ray';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -24,7 +31,10 @@ import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
 import { createTunnelModules } from './Pieces.ts';
 import { updateStoneBridges } from './StoneBridge.ts';
-import { cliffColumn, cliffReach, cliffRockAt, cliffSpan } from './CliffRocks.ts';
+import { cliffColumn, cliffReach, cliffRockAt, cliffSpan, setCliffRocksOff } from '@ambar/shared';
+
+// Em dev, `?rochas=0` desliga as lajes dos paredões (desenho e física do cliente), para comparar.
+if (import.meta.env?.DEV && new URLSearchParams(location.search).get('rochas') === '0') setCliffRocksOff(true);
 import { caveMaterial, caveVertexColor } from './CaveMaterial.ts';
 import {
   caveOffset,
@@ -861,14 +871,13 @@ export function rebuildLevel1Terrain(scene: Scene, layout: LevelLayout): void {
 const FAR_STEP = 4;
 /** Lado de cada bloco da malha de longe, em vértices (24 × 3 m = 72 m): a câmera só desenha os blocos que vê. */
 const FAR_TILE = 24;
-/** A malha de longe fica este tanto (m) abaixo do chão: perto da câmera os voxels ficam por cima dela. */
-const FAR_SINK = 0.8;
 /**
- * Raio (m) do menor chão em volta de cada vértice da malha de longe: o meio espaçamento dos vértices mais o quanto as
- * lajes de CliffRocks entram no relevo. Depois cada vértice fica na média dos 3 × 3 vizinhos. Amostrar o paredão a
- * cada 3 m sem isso dava dentes (a beira do paredão em serra, de longe) e triângulos na frente dos voxels.
+ * A malha de longe fica este tanto (m) abaixo do chão. Ela segue a altura de verdade em cada vértice: antes era o
+ * menor chão num raio de 5 m e depois a média dos vizinhos (para não furar os voxels), e de longe as montanhas
+ * ficavam até dezenas de metros mais baixas e "cresciam" na frente do jogador quando os voxels chegavam. Agora ela
+ * some dentro do raio em que os voxels já estão prontos (setFarTerrainCut, no shader), então não fura nada.
  */
-const FAR_CLIFF_ERODE = 5;
+const FAR_SINK = 0.3;
 /** Blocos da malha de longe, com a caixa (x, z) e a assinatura (alturas e pinceladas) com que foram montados. */
 const farTiles = new Map<string, { mesh: Mesh | null; x0: number; z0: number; x1: number; z1: number; sig: string }>();
 
@@ -898,11 +907,11 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
           sum += data[k] + (base ? base[k] * 1e-3 : 0);
         }
       }
-      // Pinceladas que tocam o bloco (com a folga da erosão): entram na assinatura e na altura.
-      const bx0 = minX + i0 * FAR_STEP * cell - FAR_CLIFF_ERODE - FAR_STEP * cell;
-      const bx1 = minX + i1 * FAR_STEP * cell + FAR_CLIFF_ERODE + FAR_STEP * cell;
-      const bz0 = minZ + j0 * FAR_STEP * cell - FAR_CLIFF_ERODE - FAR_STEP * cell;
-      const bz1 = minZ + j1 * FAR_STEP * cell + FAR_CLIFF_ERODE + FAR_STEP * cell;
+      // Pinceladas que tocam o bloco: entram na assinatura e na altura.
+      const bx0 = minX + i0 * FAR_STEP * cell;
+      const bx1 = minX + i1 * FAR_STEP * cell;
+      const bz0 = minZ + j0 * FAR_STEP * cell;
+      const bz1 = minZ + j1 * FAR_STEP * cell;
       const touch = shapes.filter(
         (s) =>
           s.x + s.radius * DIG_EXTENT >= bx0 &&
@@ -918,24 +927,11 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
       const w = i1 - i0 + 1;
       const positions: number[] = [];
       const indices: number[] = [];
-      // Menor chão em volta de cada vértice (com uma volta a mais), depois a média dos 3 × 3.
-      const mw = w + 2;
-      const low = new Float32Array(mw * (j1 - j0 + 3));
-      for (let j = j0 - 1; j <= j1 + 1; j++) {
-        for (let i = i0 - 1; i <= i1 + 1; i++) {
-          low[(j - j0 + 1) * mw + (i - i0 + 1)] = farHeight(
-            layout,
-            touch,
-            minX + i * FAR_STEP * cell,
-            minZ + j * FAR_STEP * cell,
-          );
-        }
-      }
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
-          let s = 0;
-          for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) s += low[(j - j0 + b) * mw + (i - i0 + a)];
-          positions.push(minX + i * FAR_STEP * cell, s / 9 - FAR_SINK, minZ + j * FAR_STEP * cell);
+          const x = minX + i * FAR_STEP * cell;
+          const z = minZ + j * FAR_STEP * cell;
+          positions.push(x, farHeight(layout, touch, x, z) - FAR_SINK, z);
         }
       }
       for (let j = 0; j < j1 - j0; j++) {
@@ -957,7 +953,7 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
         vd.indices = indices;
         vd.normals = normals;
         vd.applyToMesh(mesh, false);
-        mesh.material = terrainMaterial(scene, layout.seaLevel ?? 0);
+        mesh.material = terrainFarMaterial(scene, layout.seaLevel ?? 0);
         mesh.isPickable = false;
         mesh.freezeWorldMatrix();
       }
@@ -973,23 +969,12 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
   }
 }
 
-/**
- * Altura da malha de longe em (x, z) antes da média: o menor topo da rocha (com as pinceladas: rochas criadas, ilhas,
- * cortes) num raio de FAR_CLIFF_ERODE. Assim a malha nunca sobe acima do chão de um corte nem fica na frente de um
- * paredão, e não fura o terreno de voxels perto da câmera.
- */
+/** Altura da malha de longe em (x, z): o topo da rocha, com as pinceladas (rochas criadas, ilhas, cortes). */
 function farHeight(layout: LevelLayout, touch: EditShape[], x: number, z: number): number {
-  const top = (px: number, pz: number) => {
-    const g = groundHeight(layout, px, pz);
-    if (!touch.length) return g;
-    const spans = editSpans(touch, px, pz, g);
-    return spans.length ? spans[spans.length - 1].hi : g;
-  };
-  let h = top(x, z);
-  const step = FAR_CLIFF_ERODE / 3;
-  for (let a = -3; a <= 3; a++)
-    for (let b = -3; b <= 3; b++) if ((a || b) && a * a + b * b <= 10) h = Math.min(h, top(x + a * step, z + b * step));
-  return h;
+  const g = groundHeight(layout, x, z);
+  if (!touch.length) return g;
+  const spans = editSpans(touch, x, z, g);
+  return spans.length ? spans[spans.length - 1].hi : g;
 }
 
 /**
@@ -997,6 +982,17 @@ function farHeight(layout: LevelLayout, touch: EditShape[], x: number, z: number
  * de voxels por cima deles já estão montados (senão abriria um buraco para o céu enquanto eles carregam).
  */
 function updateFarTiles(cam: { x: number; z: number }): void {
+  // Raio em que todo pedaço de voxels já está na tela: a malha de longe some dentro dele (no shader). Todo ponto a
+  // menos de voxelView - meia diagonal do pedaço cai num pedaço pedido (menos o que a câmera andou desde a lista);
+  // cada pedaço ainda na fila sem malha encolhe o raio até a beira dele.
+  let ready = voxelView - VOXEL_CHUNK * Math.SQRT1_2 - VOXEL_STREAM_STEP;
+  for (const [key, job] of voxelQueue) {
+    if (voxelChunks.has(key)) continue;
+    const dx = Math.max(job.x0 - cam.x, 0, cam.x - job.x0 - VOXEL_CHUNK);
+    const dz = Math.max(job.z0 - cam.z, 0, cam.z - job.z0 - VOXEL_CHUNK);
+    ready = Math.min(ready, Math.hypot(dx, dz));
+  }
+  setFarTerrainCut(ready);
   const inside = voxelView - VOXEL_CHUNK;
   for (const t of farTiles.values()) {
     if (!t.mesh) continue;

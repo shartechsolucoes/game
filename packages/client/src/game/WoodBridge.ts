@@ -50,7 +50,10 @@ function rect(w: number, h: number, ch = Math.min(w, h) * 0.18): P2[] {
 }
 
 function circle(r: number, n: number): P2[] {
-  return Array.from({ length: n }, (_, i) => [r * Math.cos((i / n) * Math.PI * 2), r * Math.sin((i / n) * Math.PI * 2)]);
+  return Array.from({ length: n }, (_, i) => [
+    r * Math.cos((i / n) * Math.PI * 2),
+    r * Math.sin((i / n) * Math.PI * 2),
+  ]);
 }
 
 /**
@@ -184,7 +187,16 @@ export function buildWoodBridge(scene: Scene, b: BridgeShape, groundAt?: GroundA
     const l0 = R + (rnd() - 0.4) * 0.08;
     const l1 = R + (rnd() - 0.4) * 0.08;
     const color = B.pick(PLANK);
-    extrude(wood, [u - skew, y, -l0], [u + skew, y, l1], rect(plankW, PLANK_T, 0.02), color, up, true, 0.92 + rnd() * 0.16);
+    extrude(
+      wood,
+      [u - skew, y, -l0],
+      [u + skew, y, l1],
+      rect(plankW, PLANK_T, 0.02),
+      color,
+      up,
+      true,
+      0.92 + rnd() * 0.16,
+    );
     for (const v of stringerV) {
       const t = (v + l0) / (l0 + l1);
       const uu = u - skew + 2 * skew * t;
@@ -349,14 +361,17 @@ export function buildWoodBridge(scene: Scene, b: BridgeShape, groundAt?: GroundA
         const yb = deckY(u) - 0.02;
         const yt = handY(u);
         extrude(wood, [u, yb, v], [u, yt, v], circle(0.018, 5), ROPE[1], [1, 0, 0], false);
-        for (const y of [yb, yt]) extrude(wood, [u, y - 0.04, v], [u, y + 0.04, v], circle(0.05, 6), ROPE[0], [1, 0, 0]);
+        for (const y of [yb, yt])
+          extrude(wood, [u, y - 0.04, v], [u, y + 0.04, v], circle(0.05, 6), ROPE[0], [1, 0, 0]);
       }
     }
   }
 
   // Duas malhas: a madeira (com corda e ferragem) e, presa nela, as pedras.
   const mesh = wood.toMesh(`prop-ponte-${b.group}`, scene, stoneMaterial(scene));
-  const stones = B.stoneGeo.pos.length ? B.stoneGeo.toMesh(`prop-ponte-${b.group}-pedra`, scene, stoneMaterial(scene)) : null;
+  const stones = B.stoneGeo.pos.length
+    ? B.stoneGeo.toMesh(`prop-ponte-${b.group}-pedra`, scene, stoneMaterial(scene))
+    : null;
   if (stones) stones.parent = mesh;
   mesh.position.set(p0.x, 0, p0.z);
   mesh.rotation.y = Math.atan2(-b.uz, b.ux);

@@ -31,6 +31,8 @@ const MAX_LINK = 8;
 /** Trilhas cujo id começa com isto são estradas de pedra (ferramenta Estrada do editor). */
 export const ROAD_PREFIX = 'road-';
 const isRoad = (kind: string) => kind.startsWith(ROAD_PREFIX);
+/** Passadas cujo id começa com isto são campos de trigo (GrassField desenha; aqui não há faixa). */
+export const WHEAT_PREFIX = 'trigo-';
 
 /** Trechos das estradas de pedra (pares de pontos seguidos), para o gramado não nascer em cima. */
 export function roadSegments(layout: LevelLayout): { ax: number; az: number; bx: number; bz: number; r: number }[] {
@@ -65,7 +67,7 @@ export function refreshTrails(scene: Scene, layout: LevelLayout): void {
   for (const m of meshes) m.dispose();
   meshes = [];
   if (!list.length) return;
-  for (const line of trailLines(list)) {
+  for (const line of trailLines(list.filter((p) => !p.kind.startsWith(WHEAT_PREFIX)))) {
     const mat = isRoad(line[0].kind) ? stoneMaterial(scene) : trailMaterial(scene);
     const samples = smoothLine(line);
     for (let i = 0; i < samples.length - 1; i += CHUNK_SAMPLES) {

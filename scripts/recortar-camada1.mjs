@@ -129,7 +129,9 @@ function coastEdge(x, z) {
 
 const hm = JSON.parse(await readFile(ORIGEM, 'utf8'));
 if (hm.expandido || hm.biomas || hm.recorte) {
-  console.error('Rode sobre o mapa original do bake (backup antes-expandir sem recorte), antes do relevo e dos biomas.');
+  console.error(
+    'Rode sobre o mapa original do bake (backup antes-expandir sem recorte), antes do relevo e dos biomas.',
+  );
   process.exit(1);
 }
 const pasta = join(RAIZ, 'packages', 'server', 'backups');

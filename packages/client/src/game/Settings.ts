@@ -20,6 +20,8 @@ export interface GameSettings {
   shadows: boolean;
   /** Raios de sol entre copas e montanhas. */
   godRays: boolean;
+  /** Volume geral dos sons (0 = mudo). */
+  volume: number;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -31,9 +33,12 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showStats: true,
   shadows: true,
   godRays: false,
+  volume: 0.7,
 };
 
 const STORAGE_KEY = 'ambar.settings';
+/** Quanto a resolução automática pode tirar da escolhida (0,3: de 100% vai no mínimo a 70%; meia resolução borrava tudo). */
+const MAX_DROP = 0.3;
 
 /** Completa com o padrão e prende cada valor nos limites (dados vindos do servidor ou do navegador). */
 export function sanitizeSettings(raw: Partial<Record<keyof GameSettings, unknown>>): GameSettings {
@@ -50,6 +55,7 @@ export function sanitizeSettings(raw: Partial<Record<keyof GameSettings, unknown
     showStats: bool(raw.showStats, d.showStats),
     shadows: bool(raw.shadows, d.shadows),
     godRays: bool(raw.godRays, d.godRays),
+    volume: num(raw.volume, 0, 1, d.volume),
   };
 }
 
@@ -91,20 +97,22 @@ export class GraphicsApplier {
   private highSamples = 0;
 
   /**
-   * Resolução dinâmica: com FPS baixo por ~2 s, diminui a resolução de renderização aos poucos (até metade);
-   * com FPS folgado por ~6 s, devolve. A escolha do jogador nas configurações é o teto.
+   * Resolução dinâmica: com FPS abaixo de 40 por ~3 s, diminui a resolução de renderização aos poucos (no máximo
+   * MAX_DROP); com FPS acima de 52 por ~4 s, devolve. A escolha do jogador nas configurações é o teto. Antes caía
+   * até a metade e só voltava com 58 FPS seguidos, o que num monitor de 60 Hz quase nunca acontece: depois de uma
+   * travada qualquer o jogo ficava em meia resolução, todo borrado.
    */
   adapt(fps: number, s: GameSettings) {
     if (document.hidden || fps <= 0) return;
-    this.lowSamples = fps < 50 ? this.lowSamples + 1 : 0;
-    this.highSamples = fps >= 58 ? this.highSamples + 1 : 0;
-    const floor = Math.max(0, s.resolution - 0.5);
-    if (this.lowSamples >= 4 && this.drop < floor) {
+    this.lowSamples = fps < 40 ? this.lowSamples + 1 : 0;
+    this.highSamples = fps >= 52 ? this.highSamples + 1 : 0;
+    const floor = Math.max(0, Math.min(MAX_DROP, s.resolution - 0.5));
+    if (this.lowSamples >= 6 && this.drop < floor) {
       this.drop = Math.min(floor, this.drop + 0.1);
       this.lowSamples = 0;
       this.apply(s);
-    } else if (this.highSamples >= 12 && this.drop > 0) {
-      this.drop = Math.max(0, this.drop - 0.05);
+    } else if (this.highSamples >= 8 && this.drop > 0) {
+      this.drop = Math.max(0, this.drop - 0.1);
       this.highSamples = 0;
       this.apply(s);
     }

@@ -127,7 +127,10 @@ const juntar = (lista) => {
   lista.sort((a, b) => a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]));
   const media = (de, ate) => {
     const s = [0, 0, 0];
-    const p = lista.slice(Math.floor(lista.length * de), Math.max(Math.floor(lista.length * de) + 1, Math.floor(lista.length * ate)));
+    const p = lista.slice(
+      Math.floor(lista.length * de),
+      Math.max(Math.floor(lista.length * de) + 1, Math.floor(lista.length * ate)),
+    );
     for (const c of p) for (let a = 0; a < 3; a++) s[a] += c[a];
     return s.map((v) => +(v / p.length / 255).toFixed(3));
   };
@@ -150,7 +153,8 @@ paleta.porAltura = [];
 for (let f = 0; f < 10; f++) {
   const lista = [];
   for (let k = 0; k < cols * rows; k++)
-    if (alt[k] >= f / 10 && alt[k] < (f + 1) / 10 + (f === 9 ? 0.01 : 0)) lista.push([...cima.rgb.subarray(k * 3, k * 3 + 3)]);
+    if (alt[k] >= f / 10 && alt[k] < (f + 1) / 10 + (f === 9 ? 0.01 : 0))
+      lista.push([...cima.rgb.subarray(k * 3, k * 3 + 3)]);
   paleta.porAltura.push(juntar(lista)?.media ?? null);
 }
 // Distribuição das inclinações (para comparar com o mapa).
@@ -205,12 +209,17 @@ for (let k = 0; k < cols * rows; k++) {
   let lava = 0;
   if (alt[k] >= 0) {
     const [r, g, b] = [...cima.rgb.subarray(k * 3, k * 3 + 3)].map((v) => v / 255);
-    lava = Math.min(1, Math.max(0, (r - b - 0.35) * 4)) * Math.min(1, Math.max(0, (r - 0.55) * 5)) * (g < r * 0.85 ? 1 : 0);
+    lava =
+      Math.min(1, Math.max(0, (r - b - 0.35) * 4)) * Math.min(1, Math.max(0, (r - 0.55) * 5)) * (g < r * 0.85 ? 1 : 0);
   }
   paredeImg.set([...c.map((v) => Math.round(v)), Math.round(lava * 255)], k * 4);
 }
-await sharp(corCima, { raw: { width: cols, height: rows, channels: 4 } }).png().toFile(join(PASTA, `${NOME}-cor.png`));
-await sharp(paredeImg, { raw: { width: cols, height: rows, channels: 4 } }).png().toFile(join(PASTA, `${NOME}-parede.png`));
+await sharp(corCima, { raw: { width: cols, height: rows, channels: 4 } })
+  .png()
+  .toFile(join(PASTA, `${NOME}-cor.png`));
+await sharp(paredeImg, { raw: { width: cols, height: rows, channels: 4 } })
+  .png()
+  .toFile(join(PASTA, `${NOME}-parede.png`));
 const b64 = Buffer.from(Int16Array.from(alt, (v) => (v < 0 ? -1 : Math.round(v * 30000))).buffer).toString('base64');
 await writeFile(
   join(PASTA, `${NOME}.json`),
@@ -263,5 +272,6 @@ await sharp({ create: { width: W, height: Hh, channels: 3, background: { r: 25, 
 console.log(
   NOME,
   `largura ${(box.max[0] - box.min[0]).toFixed(2)} fundo ${(box.max[2] - box.min[2]).toFixed(2)} altura ${H.toFixed(2)}`,
-  'inclinações', hist.map((v) => Math.round((v / total) * 100)).join(' '),
+  'inclinações',
+  hist.map((v) => Math.round((v / total) * 100)).join(' '),
 );

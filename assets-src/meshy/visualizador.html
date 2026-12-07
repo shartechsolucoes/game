@@ -335,7 +335,15 @@
             <div class="linha">
               Altura no jogo
               <input type="range" id="alturaRange" min="0.2" max="30" step="0.1" />
-              <input type="number" id="alturaIn" min="0.1" max="200" step="0.1" title="Altura em metros (tamanho 1x do editor)" /> m
+              <input
+                type="number"
+                id="alturaIn"
+                min="0.1"
+                max="200"
+                step="0.1"
+                title="Altura em metros (tamanho 1x do editor)"
+              />
+              m
             </div>
           </div>
         </div>
@@ -954,7 +962,16 @@
 
       // ---- Escala no jogo: altura (m) do modelo no tamanho 1x do editor, comparada com o personagem. ----
       /** Igual a ALTURA_PADRAO em scripts/preparar-meshy.mjs: vale quando o modelo não tem altura escolhida. */
-      const ALTURA_PADRAO = { terrain: 1, paint: 1, trees: 6, plants: 1.5, rocks: 3, build: 4, blocks: 1, portals: 4.5 };
+      const ALTURA_PADRAO = {
+        terrain: 1,
+        paint: 1,
+        trees: 6,
+        plants: 1.5,
+        rocks: 3,
+        build: 4,
+        blocks: 1,
+        portals: 4.5,
+      };
       const escalaBox = document.getElementById('escalaBox');
       const escalaVer = document.getElementById('escalaVer');
       const alturaIn = document.getElementById('alturaIn');

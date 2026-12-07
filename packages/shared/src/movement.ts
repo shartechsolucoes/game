@@ -42,6 +42,7 @@ import {
   WATER_JUMP_MULTIPLIER,
   WATER_SHALLOW_SPEED,
   WATER_SINK_DRAG,
+  LAVA_LIQUID_DEPTH,
   SWIM_FLOAT_DEPTH,
   type PieceBox,
 } from './constants.ts';
@@ -59,6 +60,7 @@ import {
   pointSolid,
 } from './terrain.ts';
 import { waterCurrentAt, waterSurfaceAt } from './water.ts';
+import { lavaAt } from './biomes.ts';
 import type { CircleCollider, LevelLayout, PlacedPiece } from './level.ts';
 import type { PlayerInput } from './messages.ts';
 
@@ -292,6 +294,11 @@ function canStand(s: MoveState, level: LevelLayout): boolean {
 
 /** Quanto (m) os pés estão abaixo da superfície; 0 fora da água e em cima de ponte, peça ou túnel. */
 function waterDepth(s: MoveState, level: LevelLayout): number {
+  // Lava (máscara do mapa): líquida como a água, com a superfície LAVA_LIQUID_DEPTH acima do chão.
+  if (level.lavaMask && lavaAt(s.x, s.z) > 0) {
+    const top = groundHeight(level, s.x, s.z) + LAVA_LIQUID_DEPTH;
+    if (s.y <= top) return top - s.y;
+  }
   const surface = waterSurfaceAt(level, s.x, s.z);
   if (surface === undefined || s.y > surface || tunnelAt(level, s.x, s.z, s.y)) return 0;
   return surface - s.y;

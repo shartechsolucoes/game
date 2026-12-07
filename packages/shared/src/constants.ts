@@ -383,6 +383,8 @@ export const TUNNEL_HALF_WIDTH = 0.85;
 export const TUNNEL_VISUAL_HALF_WIDTH = 1.1;
 
 /** Velocidade na água (fração da normal): com a água na canela e com ela em WATER_FULL_DRAG_DEPTH ou mais. */
+/** Lava da Camada 1 se comporta como água desta fundura (m): freia, pulo e queda como na água. */
+export const LAVA_LIQUID_DEPTH = 0.7;
 export const WATER_SHALLOW_SPEED = 0.8;
 export const WATER_DEEP_SPEED = 0.5;
 export const WATER_FULL_DRAG_DEPTH = 1;
@@ -495,3 +497,6 @@ export const MOON_PERIODS = [8, 5] as const;
  */
 export const TREE_ROOT_HEIGHT = 1.1;
 export const TREE_ROOT_MIN_HEIGHT = 0.8;
+
+/** Faixas de inclinação do terreno (graus): até plano a cobertura do bioma, até barranco, até cascalho, acima paredão (textura e lajes dos paredões). */
+export const SLOPE_DEG = { plano: 30, barranco: 40, cascalho: 52 };

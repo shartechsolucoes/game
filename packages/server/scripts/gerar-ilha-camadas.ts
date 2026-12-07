@@ -56,7 +56,8 @@ const custom = args.get('mapa') ? JSON.parse(readFileSync(args.get('mapa')!, 'ut
 setLayerCustom(1, custom);
 const base = buildLayout(1) as LevelLayout;
 const seabed = groundHeight(base, CX, CZ);
-if (seabed > SEA - 1) console.warn(`Aviso: o chão no centro está a ${(seabed - SEA).toFixed(1)} m do mar (a ideia é mar).`);
+if (seabed > SEA - 1)
+  console.warn(`Aviso: o chão no centro está a ${(seabed - SEA).toFixed(1)} m do mar (a ideia é mar).`);
 
 const dug: DugEdit[] = [];
 const add = (x: number, z: number, y: number, radius: number, extra: Partial<DugEdit> = {}) =>
@@ -199,7 +200,14 @@ const place = (x: number, z: number, kind: string, scale: number) => {
   // Longe da escada e de outra árvore.
   if (walk.some((w) => Math.hypot(w.x - x, w.z - z) < 2.6)) return;
   if (props.some((p) => Math.hypot(p.x - x, p.z - z) < 3)) return;
-  props.push({ x: r2(x), z: r2(z), kind, scale, yaw: r2(rand() * Math.PI * 2), y: r2(top - groundHeight(level, x, z)) });
+  props.push({
+    x: r2(x),
+    z: r2(z),
+    kind,
+    scale,
+    yaw: r2(rand() * Math.PI * 2),
+    y: r2(top - groundHeight(level, x, z)),
+  });
 };
 const top3 = tierCenters[2];
 place(top3.x, top3.z, 'g-torre', 1.5);
@@ -223,7 +231,16 @@ function walkTo(s: MoveState, tx: number, tz: number, frames: number, seq: { n: 
     const dz = tz - s.z;
     if (Math.hypot(dx, dz) < 0.7) return true;
     const yaw = Math.atan2(dx, dz);
-    const input: PlayerInput = { seq: seq.n++, forward: 1, right: 0, jump: false, sprint: false, yaw, pitch: 0, dt: 1 / 60 };
+    const input: PlayerInput = {
+      seq: seq.n++,
+      forward: 1,
+      right: 0,
+      jump: false,
+      sprint: false,
+      yaw,
+      pitch: 0,
+      dt: 1 / 60,
+    };
     applyInput(s, input, 1 / 60, level);
   }
   return false;

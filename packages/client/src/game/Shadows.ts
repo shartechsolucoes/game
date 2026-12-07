@@ -137,7 +137,8 @@ export function createSunLighting(scene: Scene, sun: DirectionalLight): void {
       const sphere = mesh.getBoundingInfo().boundingSphere;
       const c = sphere.centerWorld;
       const big = sphere.radiusWorld >= CASTER_MIN_RADIUS || !mesh.name.startsWith('prop-');
-      if (big && Math.hypot(c.x - eye.x, c.z - eye.z) - sphere.radiusWorld < SHADOW_RANGE + CASTER_MARGIN) list.push(mesh);
+      if (big && Math.hypot(c.x - eye.x, c.z - eye.z) - sphere.radiusWorld < SHADOW_RANGE + CASTER_MARGIN)
+        list.push(mesh);
     }
   };
   for (const mesh of scene.meshes) classify(mesh);

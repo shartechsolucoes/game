@@ -10,13 +10,13 @@ import {
   TUNNEL_HEIGHT,
   TUNNEL_LENGTH,
 } from './constants.ts';
+import { cliffColumn, cliffRockAt, cliffReach, cliffSpan, type CliffColumn } from './cliffRocks.ts';
 import { riverBedDepth } from './water.ts';
 import type { LevelLayout, TunnelModule } from './level.ts';
 import { PLAYER_HEIGHT, WATER_GAP_MIN } from './constants.ts';
 
 /** Degrau que o jogador sobe sem contar como parede (igual a STEP_HEIGHT em movement.ts). */
 const DUG_STEP = 0.6;
-
 
 /** Ruído suave determinístico (soma de senos em várias escalas), valores em aproximadamente [-1, 1]. */
 export function reliefNoise(x: number, z: number, seed = 0): number {
@@ -1068,8 +1068,8 @@ function baseSpans(g: number, c: number): Span[] {
 }
 
 /** Faixas de rocha [lo, hi] na coluna (x,z) com relevo `g` (e teto `c`), depois das operações na ordem. */
-export function editSpans(shapes: EditShape[], x: number, z: number, g: number, c = Infinity): Span[] {
-  let spans: Span[] = baseSpans(g, c);
+export function editSpans(shapes: EditShape[], x: number, z: number, g: number, c = Infinity, base?: Span[]): Span[] {
+  let spans: Span[] = base ?? baseSpans(g, c);
   for (const s of shapes) {
     const h = shapeHalf(s, x, z);
     if (h <= 0) continue;
@@ -1153,6 +1153,8 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
   const g = groundHeight(level, x, z);
   // Com teto (camada subterrânea), também é rocha acima da base dele.
   let f = Math.max(g - y, y - ceilingHeight(level, x, z));
+  const col = cliffColumnAt(level, x, z);
+  if (col && Math.abs(f) < cliffReach(col)) f = cliffRockAt(level, col, x, y, z, f);
   const shapes = shapesAt(level, x, z);
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
@@ -1169,13 +1171,97 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
  */
 function touchesColumn(level: LevelLayout, x: number, z: number): boolean {
   if (ceilingHeight(level, x, z) < Infinity) return true;
+  if (cliffColumnAt(level, x, z)) return true;
   for (const s of shapesAt(level, x, z)) if (shapeHalf(s, x, z) > 0) return true;
   return false;
 }
 
 /** Faixas de rocha [lo, hi] da coluna (x,z), em ordem de altura: o relevo com as edições de volume. */
 export function solidSpans(level: LevelLayout, x: number, z: number): Span[] {
-  return editSpans(shapesAt(level, x, z), x, z, groundHeight(level, x, z), ceilingHeight(level, x, z));
+  const g = groundHeight(level, x, z);
+  const c = ceilingHeight(level, x, z);
+  const col = cliffColumnAt(level, x, z);
+  return editSpans(shapesAt(level, x, z), x, z, g, c, col ? cliffBaseSpansCached(level, col, x, z, g) : undefined);
+}
+
+/** Passo (m) da amostragem das lajes dos paredões na coluna. */
+const CLIFF_SAMPLE = 0.2;
+
+/**
+ * Coluna de lajes dos paredões (cliffRocks.ts) em (x,z), só nos mapas marcados com `cliffRocks` (Camada 1, onde são
+ * desenhadas). Guardada por ponto: a física pergunta pela mesma coluna muitas vezes por passo.
+ */
+const cliffCache = new Map<number, CliffColumn | null>();
+let cliffCacheLevel: LevelLayout | null = null;
+function cliffColumnAt(level: LevelLayout, x: number, z: number): CliffColumn | null {
+  const hm = level.heightmap;
+  if (!hm || hm.ceilingData || !level.cliffRocks) return null;
+  if (cliffCacheLevel !== level || cliffCache.size > 50000) {
+    cliffCache.clear();
+    cliffCacheLevel = level;
+  }
+  const key = Math.round(x * 20) * 1e6 + Math.round(z * 20);
+  let col = cliffCache.get(key);
+  if (col === undefined) {
+    col = cliffColumn(level, x, z);
+    cliffCache.set(key, col);
+  }
+  return col;
+}
+
+/**
+ * Faixas das lajes guardadas num ponto a cada CLIFF_GRID m (servidor e cliente arredondam igual, então batem): a
+ * física consulta a mesma volta do jogador dezenas de vezes por passo, e cada coluna custa ~40 contas da laje.
+ */
+const CLIFF_GRID = 0.1;
+const cliffSpanCache = new Map<number, Span[]>();
+let cliffSpanLevel: LevelLayout | null = null;
+function cliffBaseSpansCached(level: LevelLayout, col: CliffColumn, x: number, z: number, g: number): Span[] {
+  if (cliffSpanLevel !== level || cliffSpanCache.size > 200000) {
+    cliffSpanCache.clear();
+    cliffSpanLevel = level;
+  }
+  const i = Math.round(x / CLIFF_GRID);
+  const k = Math.round(z / CLIFF_GRID);
+  const key = i * 1e6 + k;
+  let spans = cliffSpanCache.get(key);
+  if (!spans) {
+    const qx = i * CLIFF_GRID;
+    const qz = k * CLIFF_GRID;
+    const base = cliffBaseSpans(level, col, qx, qz, groundHeight(level, qx, qz));
+    // Guardadas em relação ao chão do ponto: no ponto pedido somam o chão dele (a laje segue o relevo).
+    spans = base.map((sp) => ({ lo: sp.lo - groundHeight(level, qx, qz), hi: sp.hi - groundHeight(level, qx, qz) }));
+    cliffSpanCache.set(key, spans);
+  }
+  return spans.map((sp) => ({ lo: sp.lo + g, hi: sp.hi + g }));
+}
+
+/** Faixas de rocha do relevo com as lajes do paredão (a mesma conta do desenho), antes das edições. */
+function cliffBaseSpans(level: LevelLayout, col: CliffColumn, x: number, z: number, g: number): Span[] {
+  const { up, down } = cliffSpan(col);
+  const lo = g - down;
+  const hi = g + up;
+  const spans: Span[] = [];
+  let start = -SPAN_END;
+  let prevY = lo;
+  let prevF = cliffRockAt(level, col, x, lo, z, g - lo);
+  if (prevF <= 0) {
+    spans.push({ lo: -SPAN_END, hi: lo });
+    start = NaN;
+  }
+  for (let y = lo + CLIFF_SAMPLE; y <= hi + 1e-6; y += CLIFF_SAMPLE) {
+    const f = cliffRockAt(level, col, x, y, z, g - y);
+    if (f > 0 !== prevF > 0) {
+      const t = prevF / (prevF - f);
+      const yc = prevY + (y - prevY) * t;
+      if (prevF > 0) spans.push({ lo: start, hi: yc });
+      else start = yc;
+    }
+    prevY = y;
+    prevF = f;
+  }
+  if (prevF > 0) spans.push({ lo: start, hi: hi });
+  return spans.filter((sp) => sp.hi - sp.lo > 0.02);
 }
 
 /** Vãos verticais [lo, hi] que os cortes abrem na coluna (x,z). */

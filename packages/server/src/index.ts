@@ -153,7 +153,18 @@ const server = new Server({
     });
 
     // Configurações do jogador (por nome). O cliente valida os limites ao aplicar; aqui só guardamos campos conhecidos.
-    const SETTING_KEYS = new Set(['resolution', 'glow', 'viewDistance', 'fov', 'sensitivity', 'showStats', 'shadows', 'sunRays']);
+    const SETTING_KEYS = new Set([
+      'resolution',
+      'glow',
+      'viewDistance',
+      'fov',
+      'sensitivity',
+      'showStats',
+      'shadows',
+      'sunRays',
+      'godRays',
+      'volume',
+    ]);
     app.get('/api/settings', async (req, res) => {
       const name = nameFromHeader(req.headers.authorization);
       if (!name) return void res.status(401).json(null);
@@ -363,7 +374,7 @@ const server = new Server({
       } else {
         // Peças empilhadas dividem o mesmo (x,z): a altura, o giro e o tipo é que as diferenciam.
         // Remover em lote (`items`, Ctrl+Z de uma passada inteira): um backup só. Tira sempre o mais recente igual.
-        const targets = (Array.isArray(batch) ? batch.slice(0, 2000) : [item]) as typeof item[];
+        const targets = (Array.isArray(batch) ? batch.slice(0, 2000) : [item]) as (typeof item)[];
         for (const t of targets) {
           if (typeof t?.x !== 'number' || typeof t.z !== 'number') continue;
           const g = (t as { group?: unknown }).group;
@@ -372,7 +383,9 @@ const server = new Server({
               ? o.y === t.y && o.yaw === t.yaw && o.kind === t.kind
               : // Pincelada de obra de pedra: várias no mesmo (x,z); só sai a da mesma obra, altura e tipo.
                 typeof g !== 'string' ||
-                ((o as { group?: string }).group === g && o.y === t.y && (o.kind ?? undefined) === (t.kind ?? undefined));
+                ((o as { group?: string }).group === g &&
+                  o.y === t.y &&
+                  (o.kind ?? undefined) === (t.kind ?? undefined));
           for (let i = list.length - 1; i >= 0; i--) {
             const o = list[i];
             if (Math.abs(o.x - t.x) < 0.01 && Math.abs(o.z - t.z) < 0.01 && same(o)) {

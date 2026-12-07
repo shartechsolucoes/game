@@ -86,7 +86,7 @@ import { addPieceInstance, addTunnelModule } from './Pieces.ts';
 import { addPillarInstance } from './Pillar.ts';
 import { refreshReliefGround } from './Relief.ts';
 import { refreshSpringCaves } from './Props.ts';
-import { ROAD_PREFIX, refreshTrails } from './Trails.ts';
+import { ROAD_PREFIX, WHEAT_PREFIX, refreshTrails } from './Trails.ts';
 import { authHeaders, serverUrl } from '../net/Network.ts';
 import { StoneTools } from './StoneTools.ts';
 
@@ -289,7 +289,7 @@ export class Editor {
   /** Id da trilha da passada atual (ferramenta Trilha): cada vez que se segura o botão começa uma trilha nova. */
   private trailId = '';
   /** Trilha de terra ou estrada de pedra (mesma ferramenta, id da passada diferente). */
-  private trailStyle: 'dirt' | 'stone' = 'dirt';
+  private trailStyle: 'dirt' | 'stone' | 'wheat' = 'dirt';
   /**
    * Estrada da Trilha (Camada 1): ao soltar o botão, a passada esculpe o relevo numa pista plana de lado a lado, com a
    * subida limitada (trailRoad.ts). `width` = largura total (m) no tamanho 1; a roda do mouse multiplica.
@@ -808,7 +808,11 @@ export class Editor {
     if (PAINT_TOOLS[tool])
       return { radius: Math.max(1.2, 3 * k), kind: tool === 'createGround' ? this.groundKind : PAINT_TOOLS[tool].kind };
     if (tool === 'path' || tool === 'steps') return { scale: k, yaw: this.currentYaw() };
-    if (tool === 'trail') return { radius: Math.round((this.trailRoad.width / 2) * k * 100) / 100, kind: this.trailId };
+    if (tool === 'trail')
+      return {
+        radius: Math.round((this.trailRoad.width / 2) * k * (this.trailStyle === 'wheat' ? 2.5 : 1) * 100) / 100,
+        kind: this.trailId,
+      };
     if (tool === 'island') return { scale: 1.5 * k, yaw: this.currentYaw(), y: ISLAND_HEIGHT };
     if (tool === 'tree') return { scale: k, yaw: this.currentYaw(), kind: this.treeKind };
     if (tool === 'pickup') return { kind: this.pickupKind, size: this.pickupSize };
@@ -820,7 +824,7 @@ export class Editor {
   }
 
   /** Estilo da próxima passada da ferramenta Trilha (o botão Estrada de pedras usa 'stone'). */
-  setTrailStyle(style: 'dirt' | 'stone') {
+  setTrailStyle(style: 'dirt' | 'stone' | 'wheat') {
     this.trailStyle = style;
   }
 
@@ -838,7 +842,7 @@ export class Editor {
    * no mesmo passo de desfazer dos pontos da trilha e num pedido só ao servidor (um backup).
    */
   private carveTrail() {
-    if (this.layerId !== 1 || !this.trailRoad.carve) return;
+    if (this.layerId !== 1 || !this.trailRoad.carve || this.trailId.startsWith(WHEAT_PREFIX)) return;
     const pts = this.items.filter((i) => i.tool === 'trail' && i.kind === this.trailId);
     if (pts.length < 2) return;
     const halfWidth = pts[0].radius ?? TRAIL_HALF_WIDTH;
@@ -1100,7 +1104,11 @@ export class Editor {
     if (tool === 'trail') {
       // Prévia: um disco com a largura da trilha. Depois de colocada, quem desenha é refreshTrails (a faixa inteira).
       if (ghost) {
-        const disc = MeshBuilder.CreateDisc('editor-brush', { radius: extra.radius ?? 1, tessellation: 32 }, this.scene);
+        const disc = MeshBuilder.CreateDisc(
+          'editor-brush',
+          { radius: extra.radius ?? 1, tessellation: 32 },
+          this.scene,
+        );
         disc.rotation.x = Math.PI / 2;
         disc.position.y = 0.1;
         disc.isPickable = false;
@@ -1627,7 +1635,7 @@ export class Editor {
     }
     // Trilha: o primeiro ponto da passada abre uma trilha nova; os seguintes, segurando o botão, emendam nela.
     if (this.tool === 'trail' && !this.lastPaint)
-      this.trailId = `${this.trailStyle === 'stone' ? ROAD_PREFIX : 't'}${Date.now().toString(36)}`;
+      this.trailId = `${this.trailStyle === 'stone' ? ROAD_PREFIX : this.trailStyle === 'wheat' ? WHEAT_PREFIX : 't'}${Date.now().toString(36)}`;
     if (this.tool === 'grass' || this.tool === 'trail' || PAINT_TOOLS[this.tool] || SCULPT_TOOLS[this.tool])
       this.lastPaint = { x, z };
     // Tamanho padrão da ferramenta vezes o multiplicador escolhido (o nível usa os mesmos campos ao carregar).
@@ -1649,7 +1657,8 @@ export class Editor {
     const caveDrop = this.aimFloorY - groundHeight(this.level, x, z);
     // Em cima de rocha criada (Criar, Elevar), fica no topo dela.
     const onEdit = caveDrop < -0.3 || (caveDrop > 0.3 && this.layerId === 1);
-    const flatTool = PAINT_TOOLS[this.tool] || SCULPT_TOOLS[this.tool] || this.tool === 'tunnel' || this.tool === 'trail';
+    const flatTool =
+      PAINT_TOOLS[this.tool] || SCULPT_TOOLS[this.tool] || this.tool === 'tunnel' || this.tool === 'trail';
     if (y === 0 && onEdit && !flatTool) {
       y = caveDrop;
     }
@@ -2138,7 +2147,10 @@ export class Editor {
     if (it.group) {
       const n = this.items.filter((i) => i.group === it.group).length;
       const what = it.group.startsWith('ponte') ? 'Ponte de pedra' : 'Escada de pedra';
-      return { title: `${what} (${n} pinceladas)`, actions: [{ id: 'remove', label: `Remover a ${what.toLowerCase()}` }] };
+      return {
+        title: `${what} (${n} pinceladas)`,
+        actions: [{ id: 'remove', label: `Remover a ${what.toLowerCase()}` }],
+      };
     }
     const brush =
       it.tool === 'raise' ||

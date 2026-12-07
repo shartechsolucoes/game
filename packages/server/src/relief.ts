@@ -28,8 +28,14 @@ function getWorker(): Worker {
   idleTimer = undefined;
   if (worker) return worker;
   // Em dev (tsx) roda o .ts; no build o esbuild gera dist/reliefWorker.js ao lado do index.js.
-  const file = import.meta.url.endsWith('.ts') ? './reliefWorker.ts' : './reliefWorker.js';
-  const w = new Worker(new URL(file, import.meta.url));
+  // A thread não herda o carregador do tsx (nem com --import no execArgv): o Node recusava o .ts, a thread morria e a
+  // água nunca era recalculada depois de uma edição. Em dev ela registra o tsx antes de abrir o arquivo.
+  const w = import.meta.url.endsWith('.ts')
+    ? new Worker(
+        `import('tsx/esm/api').then((m) => { m.register(); return import(${JSON.stringify(new URL('./reliefWorker.ts', import.meta.url).href)}); });`,
+        { eval: true },
+      )
+    : new Worker(new URL('./reliefWorker.js', import.meta.url));
   type Msg = { id: number; relief: Layer1Relief & { data: Float64Array; baseData?: Float64Array }; flow?: WaterFlow };
   w.on('message', ({ id, relief, flow }: Msg) => {
     waiting.get(id)?.resolve({

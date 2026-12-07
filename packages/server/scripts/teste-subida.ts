@@ -27,12 +27,29 @@ const tower = STACK.map((s) => ({ x: X, z: Z, y: +(G + s.dy).toFixed(2), radius:
 const level = { ...base, dug: [...(base.dug ?? []), ...tower] } as LevelLayout;
 
 function walk(startX: number, startZ: number, yaw: number, frames: number) {
-  const s: MoveState = { x: startX, y: groundHeight(level, startX, startZ), z: startZ, vy: 0, grounded: true, yaw, pitch: 0 };
+  const s: MoveState = {
+    x: startX,
+    y: groundHeight(level, startX, startZ),
+    z: startZ,
+    vy: 0,
+    grounded: true,
+    yaw,
+    pitch: 0,
+  };
   let seq = 0;
   let bad = 0;
   let maxY = s.y;
   for (let f = 0; f < frames; f++) {
-    const input: PlayerInput = { seq: seq++, forward: 1, right: 0, jump: false, sprint: false, yaw, pitch: 0, dt: 1 / 60 };
+    const input: PlayerInput = {
+      seq: seq++,
+      forward: 1,
+      right: 0,
+      jump: false,
+      sprint: false,
+      yaw,
+      pitch: 0,
+      dt: 1 / 60,
+    };
     applyInput(s, input, 1 / 60, level);
     maxY = Math.max(maxY, s.y);
     // Peito e cabeça dentro da rocha (o corpo tem PLAYER_HEIGHT; olha o meio e o topo).
@@ -52,5 +69,7 @@ for (let k = 0; k < 24; k++) {
 }
 const r = walk(start.x, start.z, best.yaw, 600);
 console.log(`chão em (${X}, ${Z}) = ${G} m; boneco começa em (${start.x}, ${start.z})`);
-console.log(`giro ${((best.yaw * 180) / Math.PI).toFixed(0)}°: fim em (${r.x.toFixed(2)}, ${r.z.toFixed(2)}), y=${r.y.toFixed(2)} m, y máx=${r.maxY.toFixed(2)} m`);
+console.log(
+  `giro ${((best.yaw * 180) / Math.PI).toFixed(0)}°: fim em (${r.x.toFixed(2)}, ${r.z.toFixed(2)}), y=${r.y.toFixed(2)} m, y máx=${r.maxY.toFixed(2)} m`,
+);
 console.log(r.bad === 0 ? 'OK: não entrou na rocha' : `FALHA: ${r.bad} quadros com o corpo dentro da rocha`);

@@ -1,9 +1,5 @@
 {
-  "allowedLicenses": [
-    "CC0-1.0",
-    "Meshy-Generated",
-    "Obra-Propria"
-  ],
+  "allowedLicenses": ["CC0-1.0", "Meshy-Generated", "Obra-Propria"],
   "assets": {
     "camada1/models/creature.glb": {
       "license": "DESCONHECIDA",
@@ -416,6 +412,41 @@
       "license": "Obra-Propria",
       "source": "Gerada por código do projeto (scripts/pintar-nuvens.mjs), sem imagem de terceiros.",
       "author": "Projeto Âmbar"
+    },
+    "sons/passos-grama.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #521587 \"Hiking Boot Footsteps on Grass\" (https://freesound.org/s/521587/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "Fission9 (Freesound)"
+    },
+    "sons/passos-grama2.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #764531 \"Footsteps on grass\" (https://freesound.org/s/764531/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "ChloePieterse (Freesound)"
+    },
+    "sons/passos-cascalho.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #521588 \"Hiking Boot Footsteps on Gravel\" (https://freesound.org/s/521588/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "Fission9 (Freesound)"
+    },
+    "sons/passos-areia.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #383490 \"Footsteps on sand.wav (primeiros ~30 s)\" (https://freesound.org/s/383490/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "Daphne_in_Wonderland (Freesound)"
+    },
+    "sons/passos-neve.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #613849 \"Footsteps_Mountain_Boots_Snow_Walk_Mono.wav\" (https://freesound.org/s/613849/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "Nox_Sound (Freesound)"
+    },
+    "sons/passos-agua.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #861369 \"Splashing Footsteps Shallow Water\" (https://freesound.org/s/861369/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "ChristopherJngs (Freesound)"
+    },
+    "sons/vento.mp3": {
+      "license": "CC0-1.0",
+      "source": "Freesound #523374 \"Open_field_winds_summer_ambience.wav\" (https://freesound.org/s/523374/), prévia MP3 128 kbps, baixada em 2026-12-07",
+      "author": "nickmaysoundmusic (Freesound)"
     }
   }
 }

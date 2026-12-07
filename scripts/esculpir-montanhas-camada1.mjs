@@ -303,8 +303,7 @@ export async function esculpirMontanhas(alturas, hm, protegidos = []) {
   for (let k = 0; k < w * h; k++) relevo[k] = Math.max(0, G[k] - pe[k], lido[k]);
   // Quanto o relevo lido (com a ondulação do contorno) sobe por metro: dá a largura do paredão em cada ponto.
   const rnG = new Float32Array(w * h);
-  for (let k = 0; k < w * h; k++)
-    rnG[k] = lido[k] + contorno[k] * CONTORNO * degrau[k] * smooth(0, degrau[k], lido[k]);
+  for (let k = 0; k < w * h; k++) rnG[k] = lido[k] + contorno[k] * CONTORNO * degrau[k] * smooth(0, degrau[k], lido[k]);
   const subida = new Float32Array(w * h);
   for (let j = 1; j < h - 1; j++)
     for (let i = 1; i < w - 1; i++) {

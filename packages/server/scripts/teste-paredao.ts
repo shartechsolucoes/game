@@ -72,7 +72,8 @@ function run(x0: number, z0: number, mode: 'walk' | 'jump' | 'idle', frames = 60
 }
 
 const seed = (k: number) => spots[Math.floor((k * 7919) % spots.length)];
-let worstWalk = 0, worstJump = 0;
+let worstWalk = 0,
+  worstJump = 0;
 const bad: string[] = [];
 let idleBad = 0;
 const res: { w: number; j: number }[] = [];
@@ -86,10 +87,15 @@ for (let k = 0; k < Math.min(300, spots.length); k++) {
   if (i.rest > 1.5) idleBad++;
   res.push({ w: w.steepClimb, j: j.steepClimb });
   if (w.steepClimb > 1.5 || j.steepClimb > 1.5 || i.rest > 1.5)
-    bad.push(`(${p.x.toFixed(1)}, ${p.z.toFixed(1)}) incl ${p.s.toFixed(2)}: subida no paredão andando ${w.steepClimb.toFixed(2)} pulando ${j.steepClimb.toFixed(2)}; parado termina em incl ${i.rest.toFixed(2)}`);
+    bad.push(
+      `(${p.x.toFixed(1)}, ${p.z.toFixed(1)}) incl ${p.s.toFixed(2)}: subida no paredão andando ${w.steepClimb.toFixed(2)} pulando ${j.steepClimb.toFixed(2)}; parado termina em incl ${i.rest.toFixed(2)}`,
+    );
 }
-console.log(`pior subida em paredão: andando ${worstWalk.toFixed(2)} m, pulando ${worstJump.toFixed(2)} m; parado em paredão: ${idleBad}`);
-const hist = (k: 'w' | 'j') => [0.5, 1, 1.5, 2, 3, 5, 10].map((t) => `${t}:${res.filter((r) => r[k] > t).length}`).join(' ');
+console.log(
+  `pior subida em paredão: andando ${worstWalk.toFixed(2)} m, pulando ${worstJump.toFixed(2)} m; parado em paredão: ${idleBad}`,
+);
+const hist = (k: 'w' | 'j') =>
+  [0.5, 1, 1.5, 2, 3, 5, 10].map((t) => `${t}:${res.filter((r) => r[k] > t).length}`).join(' ');
 console.log('andando >', hist('w'));
 console.log('pulando >', hist('j'));
 console.log(`${bad.length} casos ruins`);

@@ -398,6 +398,19 @@ const ITEMS_TODOS: MenuItem[] = [
       <path d="M32 14 L60 28 L32 42 L4 28 Z" fill="#62a83e" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 23 L24 18 L50 33 L40 38 Z" fill="#9a958c" stroke="#3c3a36" stroke-width="1.5" stroke-linejoin="round"/><path d="M20 20 L23 26 L19 28 M27 24 L31 22 L33 28 M34 30 L38 27 M41 31 L44 35" fill="none" stroke="#3c3a36" stroke-width="1.5" stroke-linecap="round"/>`,
   },
   {
+    // Campo de trigo: a mesma ferramenta Trilha, mais larga; o gramado (GrassField) vira trigo dourado e alto na faixa.
+    id: 'trail:wheat',
+    tool: 'trail',
+    kind: 'wheat',
+    label: 'Campo de trigo',
+    key: '',
+    paint: true,
+    category: 'paint',
+    icon: `<path d="M32 42 L60 28 V40 L32 56 Z" fill="#5a3a20" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M32 42 L4 28 V40 L32 56 Z" fill="#5a3a20" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+      <path d="M32 14 L60 28 L32 42 L4 28 Z" fill="#d9b54a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M22 30 V16 M32 34 V18 M42 30 V16" stroke="#8a6a1c" stroke-width="2" stroke-linecap="round"/><ellipse cx="22" cy="15" rx="2" ry="4" fill="#f0cf6a"/><ellipse cx="32" cy="17" rx="2" ry="4" fill="#f0cf6a"/><ellipse cx="42" cy="15" rx="2" ry="4" fill="#f0cf6a"/>`,
+  },
+  {
     // Trilha de terra com pedrinhas na beira (Trails.ts). O pincel antigo "Caminho" (paintPath) saiu do menu: pintava
     // borrado (~1,5 m por pixel) e marrom-avermelhado.
     tool: 'trail',

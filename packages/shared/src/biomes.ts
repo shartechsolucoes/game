@@ -99,8 +99,9 @@ export function biomeWeights(x: number, z: number): BiomeWeights {
 }
 
 /** Máscara da lava (grade própria, 1 caractere por célula: 1 = lava), gravada por scripts/gerar-camada1.mjs. */
-const lavaRaw = (gridRaw as { lava?: { minX: number; minZ: number; cell: number; cols: number; rows: number; data: string } })
-  .lava;
+const lavaRaw = (
+  gridRaw as { lava?: { minX: number; minZ: number; cell: number; cols: number; rows: number; data: string } }
+).lava;
 
 /** 1 onde o chão da Camada 1 é lava (só visual), 0 fora; vizinho mais próximo. */
 export function lavaAt(x: number, z: number): number {

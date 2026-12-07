@@ -20,7 +20,12 @@ function drop(x: number, z: number, h: number) {
   const floor = Math.max(groundHeight(level, x, z), (waterSurfaceAt(level, x, z) ?? -Infinity) - 1.2);
   const s: MoveState = { x, y: floor + h, z, vy: 0, grounded: false, yaw: 0, pitch: 0 };
   for (let f = 0; f < 600; f++) {
-    applyInput(s, { seq: f, forward: 0, right: 0, jump: false, sprint: false, yaw: 0, pitch: 0, dt: 1 / 60 } as PlayerInput, 1 / 60, level);
+    applyInput(
+      s,
+      { seq: f, forward: 0, right: 0, jump: false, sprint: false, yaw: 0, pitch: 0, dt: 1 / 60 } as PlayerInput,
+      1 / 60,
+      level,
+    );
     if (s.landed) return { ...s.landed, hp: Math.round(fallDamage(s.landed) * maxHp) };
   }
   return null;
@@ -37,18 +42,28 @@ for (let r = 50; r < 900 && !deep; r += 5)
     if (w !== undefined && w - groundHeight(level, x, z) > 3) deep = { x, z };
   }
 
-const expected: Record<number, [number, number]> = { 3: [0, 0], 4: [0, 0], 6: [100, 250], 12: [550, 800], 25: [maxHp, maxHp] };
+const expected: Record<number, [number, number]> = {
+  3: [0, 0],
+  4: [0, 0],
+  6: [100, 250],
+  12: [550, 800],
+  25: [maxHp, maxHp],
+};
 let fail = 0;
 for (const h of [3, 4, 6, 12, 25]) {
   const r = drop(flat.x, flat.z, h)!;
   const [lo, hi] = expected[h];
   const ok = r.hp >= lo && r.hp <= hi;
   if (!ok) fail++;
-  console.log(`queda de ${h} m no chão: impacto ${r.speed.toFixed(1)} m/s, dano ${r.hp} de ${maxHp} ${ok ? 'OK' : `FALHA (esperado ${lo}–${hi})`}`);
+  console.log(
+    `queda de ${h} m no chão: impacto ${r.speed.toFixed(1)} m/s, dano ${r.hp} de ${maxHp} ${ok ? 'OK' : `FALHA (esperado ${lo}–${hi})`}`,
+  );
 }
 if (deep) {
   const r = drop(deep.x, deep.z, 12)!;
   if (r.hp > 0) fail++;
-  console.log(`queda de 12 m na água funda (${deep.x.toFixed(0)}, ${deep.z.toFixed(0)}): fundura ${r.water.toFixed(2)} m, dano ${r.hp} ${r.hp === 0 ? 'OK' : 'FALHA'}`);
+  console.log(
+    `queda de 12 m na água funda (${deep.x.toFixed(0)}, ${deep.z.toFixed(0)}): fundura ${r.water.toFixed(2)} m, dano ${r.hp} ${r.hp === 0 ? 'OK' : 'FALHA'}`,
+  );
 } else console.log('sem água funda para testar');
 console.log(fail ? `${fail} FALHA(S)` : 'Tudo OK.');

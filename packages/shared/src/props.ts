@@ -1,4 +1,10 @@
-import { SPRING_CAVE_HEIGHT, SPRING_CAVE_OUTLET, SPRING_RADIUS, TREE_ROOT_HEIGHT, TREE_ROOT_MIN_HEIGHT } from './constants.ts';
+import {
+  SPRING_CAVE_HEIGHT,
+  SPRING_CAVE_OUTLET,
+  SPRING_RADIUS,
+  TREE_ROOT_HEIGHT,
+  TREE_ROOT_MIN_HEIGHT,
+} from './constants.ts';
 import { MESHY_CATALOG } from './meshy-catalog.ts';
 
 /**
@@ -100,6 +106,9 @@ export interface SpringCave {
   yaw: number;
 }
 
+/** Caverna 3D das nascentes desligada (pedido do usuário). */
+const SPRING_CAVE_OFF: boolean = true;
+
 /**
  * Nascentes da Camada 1 que ganham a caverna: as gravadas com giro (as antigas, sem `yaw`, seguem só água). Nascentes
  * mais perto que a altura da caverna dividem a mesma (várias pinceladas no mesmo lugar não empilham cavernas).
@@ -107,7 +116,8 @@ export interface SpringCave {
 export function springCaves(
   paint?: { x: number; z: number; radius: number; kind: string; yaw?: number }[],
 ): SpringCave[] {
-  if (!PROPS[SPRING_CAVE_PROP]) return [];
+  // O usuário pediu a nascente sem o modelo 3D: só água, sem caverna nem colisão. Para voltar, tire esta linha.
+  if (SPRING_CAVE_OFF || !PROPS[SPRING_CAVE_PROP]) return [];
   const out: SpringCave[] = [];
   for (const p of paint ?? []) {
     if (p.kind !== 'w' || p.radius > SPRING_RADIUS || typeof p.yaw !== 'number') continue;

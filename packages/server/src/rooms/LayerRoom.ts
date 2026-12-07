@@ -73,6 +73,7 @@ import {
   LAYER1_WATER_DEFER_MS,
   forwardVector,
   groundHeight,
+  lavaAt,
   isBlockedGround,
   pointSolid,
   walkFloor,
@@ -547,12 +548,13 @@ export class LayerRoom extends Room<{ state: LayerState }> {
 
       if (player.alive) {
         player.energy = Math.min(player.maxEnergy, player.energy + ENERGY_REGEN_PER_SEC * dt);
-        for (const pool of this.level.lavaPools) {
-          if (Math.hypot(player.x - pool.x, player.z - pool.z) <= pool.radius) {
-            this.applyDamage(id, LAVA_DAMAGE_PER_SEC * dt, 'lava');
-            break;
-          }
-        }
+        // Lava da Camada 1: máscara do mapa (lavaAt), só com os pés no chão (até 0,4 m acima do relevo).
+        const onLava =
+          this.level.lavaPools.some((pool) => Math.hypot(player.x - pool.x, player.z - pool.z) <= pool.radius) ||
+          (this.state.layerId === 1 &&
+            lavaAt(player.x, player.z) > 0 &&
+            player.y - groundHeight(this.level, player.x, player.z) < 0.4);
+        if (onLava) this.applyDamage(id, LAVA_DAMAGE_PER_SEC * dt, 'lava');
       } else if (player.respawnAt > 0 && now >= player.respawnAt) {
         this.respawnPlayer(player);
       }

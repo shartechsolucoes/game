@@ -94,9 +94,17 @@ export class StonePanel {
     if (bridge) {
       if (material !== 'rope')
         parts.push(
-          this.range('Altura do arco', view.bridge.hump, 0, material === 'stone' ? 8 : WOOD_HUMP_MAX, 0.25, 'm', (v) => ({
-            hump: v,
-          })),
+          this.range(
+            'Altura do arco',
+            view.bridge.hump,
+            0,
+            material === 'stone' ? 8 : WOOD_HUMP_MAX,
+            0.25,
+            'm',
+            (v) => ({
+              hump: v,
+            }),
+          ),
         );
       if (material === 'stone') {
         parts.push(this.check('Pilares até o fundo', view.bridge.pillars, (v) => ({ pillars: v })));

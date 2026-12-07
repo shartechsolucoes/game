@@ -134,7 +134,11 @@ check('clarabóia sem teto', ceilingHeight(cave, 25, 0) === Infinity, `${ceiling
 check('rocha acima do teto', pointSolid(cave, 10, 5, 0), 'y = 5 m');
 check('ar no corredor', !pointSolid(cave, 10, 2, 0), 'y = 2 m');
 check('parede maciça fora do corredor', pointSolid(cave, 10, 1, 5), 'z = 5 m, y = 1 m');
-check('caveCeiling vê o teto', Math.abs(caveCeiling(cave, 10, 0, 0, PLAYER_RADIUS * 0.7) - 4) < 0.01, `${caveCeiling(cave, 10, 0, 0, PLAYER_RADIUS * 0.7)}`);
+check(
+  'caveCeiling vê o teto',
+  Math.abs(caveCeiling(cave, 10, 0, 0, PLAYER_RADIUS * 0.7) - 4) < 0.01,
+  `${caveCeiling(cave, 10, 0, 0, PLAYER_RADIUS * 0.7)}`,
+);
 
 // Andar pelo corredor.
 const walk = run(cave, 5, 0, EAST, 2, { forward: 1 });
@@ -181,7 +185,11 @@ check('passagem baixa barra agachado', lowCrouch.x < LOW.x0, `x ${lowCrouch.x.to
 
 // Rampa do salão: sobe andando até o patamar.
 const ramp = run(cave, 41, 0, EAST, 3, { forward: 1 });
-check('sobe a rampa do salão', Math.abs(ramp.y - RAMP.rise) < 0.1 && ramp.x > RAMP.x1, `x ${ramp.x.toFixed(2)}, y ${ramp.y.toFixed(2)}`);
+check(
+  'sobe a rampa do salão',
+  Math.abs(ramp.y - RAMP.rise) < 0.1 && ramp.x > RAMP.x1,
+  `x ${ramp.x.toFixed(2)}, y ${ramp.y.toFixed(2)}`,
+);
 
 // Sem o teto, a mesma caverna é chão plano: andar para o lado não é barrado.
 const sideOpen = run(open, 10, 0, NORTH, 1, { forward: 1 });
@@ -195,7 +203,11 @@ const edited: LevelLayout = {
     { x: 14, z: 0, y: 1, radius: 1.5, kind: 'add' },
   ],
 };
-check('Remover abre a parede da caverna', !pointSolid(edited, 10, 1, 4) && pointSolid(cave, 10, 1, 4), 'z = 4 m, y = 1 m');
+check(
+  'Remover abre a parede da caverna',
+  !pointSolid(edited, 10, 1, 4) && pointSolid(cave, 10, 1, 4),
+  'z = 4 m, y = 1 m',
+);
 const blocked = run(edited, 8, 0, EAST, 2, { forward: 1 });
 check('Criar fecha o corredor', blocked.x < 13, `x ${blocked.x.toFixed(2)}`);
 

@@ -1,5 +1,5 @@
 {
-  "_": "Áreas da Camada 1 que o usuário pediu mais planas e sem montanhas grandes (scripts/areas-planas-camada1.mjs). Polígono em metros do mundo (x leste, z norte); borda = largura (m) da transição para o relevo original.",
+  "_": "Áreas da Camada 1 que o usuário pediu mais planas (scripts/areas-planas-camada1.mjs). Polígono em metros do mundo (x leste, z norte); borda = largura (m) da transição para o relevo original. Sem modo: some com as montanhas (corte pouco acima da mediana). modo entre-montanhas: as montanhas ficam e só o chão entre elas aplaina (degrau = quanto, em m, acima do chão em volta ainda conta como chão).",
   "areas": [
     {
       "nome": "campo do nascimento",
@@ -13,13 +13,13 @@
         [23.1, 80.5],
         [70.7, 107.2],
         [89.8, 113.9],
-        [123.1, 111.0],
+        [123.1, 111],
         [127.9, 90.1],
-        [113.6, 71.0],
-        [118.4, 52.0],
+        [113.6, 71],
+        [118.4, 52],
         [156.5, 42.4],
         [180.3, 42.4],
-        [185.0, 28.2],
+        [185, 28.2],
         [213.6, 13.9],
         [246.9, -14.7],
         [251.7, -33.7],
@@ -33,14 +33,27 @@
         [75.5, -214.7],
         [46.9, -219.5],
         [18.4, -209.9],
-        [-34.0, -167.1],
-        [-62.6, -129.0],
+        [-34, -167.1],
+        [-62.6, -129],
         [-67.3, -90.9],
         [-81.6, -62.3],
         [-110.2, -57.6],
-        [-129.3, -48.0],
-        [-134.0, -14.7]
+        [-129.3, -48],
+        [-134, -14.7]
       ]
+    },
+    {
+      "nome": "entre as montanhas do noroeste",
+      "modo": "entre-montanhas",
+      "degrau": 7,
+      "borda": 30,
+      "poligono": [
+        [-587, 693],
+        [-107, 693],
+        [-107, 363],
+        [-587, 363]
+      ],
+      "protegido": [[-475, 525, 14]]
     }
   ]
 }

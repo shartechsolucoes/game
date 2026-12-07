@@ -5,14 +5,14 @@
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { biomeWeights, createRng, groundHeight, insideDigSphere, type LevelLayout } from '@ambar/shared';
-import { ROAD_PREFIX } from './Trails.ts';
+import { ROAD_PREFIX, WHEAT_PREFIX } from './Trails.ts';
 import { FIELD_FADE, FIELD_LOD_SWITCH, FIELD_RADIUS, fieldKeep, grassFieldProto } from './Grass.ts';
 
 /** Lado (m) do bloco e até onde (m) há grama. */
 const CHUNK = 8;
 const VIEW = FIELD_FADE.end;
 /** Tufos por m² perto da câmera (ao longe, menos: FIELD_FADE em Grass.ts). Poucos e largos (FIELD_RADIUS): metade dos tufos e um terço menos triângulos que 20 tufos estreitos, cobrindo o mesmo chão. */
-const DENSITY = 9;
+const DENSITY = 5;
 /** Tempo (ms) por quadro para semear blocos novos. */
 const BUDGET_MS = 8;
 /** Grama só acima disto (m sobre o mar: abaixo é praia) e em chão mais plano que isto. */
@@ -32,15 +32,22 @@ const DIG_REACH = 0.5;
 const TRAIL_EDGE = 1.12;
 /** Nas estradas de pedra, a faixa toda (as pedras vão até a beira). */
 const ROAD_EDGE = 1.3;
+/** Trigo: quantas vezes mais alto que a grama e o tom que multiplica o verde do molde (vira dourado). */
+const WHEAT_TALL = 3.2;
+const WHEAT_TINT = [2.3, 1.05, 1.6] as const;
 /** Pontos seguidos da mesma trilha mais longe que isso (m) não se ligam (o mesmo MAX_LINK de Trails.ts). */
 const TRAIL_LINK = 8;
 
 /** Trechos das trilhas de terra e das estradas de pedra (pares de pontos seguidos da mesma passada) com o raio livre. */
-function trailSegments(layout: LevelLayout): { ax: number; az: number; bx: number; bz: number; r: number }[] {
+function trailSegments(
+  layout: LevelLayout,
+  wheat = false,
+): { ax: number; az: number; bx: number; bz: number; r: number }[] {
   const out: { ax: number; az: number; bx: number; bz: number; r: number }[] = [];
   const last = new Map<string, { x: number; z: number; radius: number }>();
   for (const p of layout.trails ?? []) {
-    const edge = p.kind.startsWith(ROAD_PREFIX) ? ROAD_EDGE : TRAIL_EDGE;
+    if (p.kind.startsWith(WHEAT_PREFIX) !== wheat) continue;
+    const edge = wheat ? 1 : p.kind.startsWith(ROAD_PREFIX) ? ROAD_EDGE : TRAIL_EDGE;
     // Ponto solto (passada de um clique só) também limpa a grama.
     out.push({ ax: p.x, az: p.z, bx: p.x, bz: p.z, r: p.radius * edge });
     const prev = last.get(p.kind);
@@ -113,21 +120,23 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       return (field[k] * (1 - a) + field[k + 1] * a) * (1 - b) + (field[k + n] * (1 - a) + field[k + n + 1] * a) * b;
     };
     // Trilhas de terra e estradas de pedra que passam perto do bloco: o gramado não nasce em cima.
-    const roads = trailSegments(layout).filter(
-      (s) =>
-        Math.min(s.ax, s.bx) - s.r < x0 + CHUNK &&
-        Math.max(s.ax, s.bx) + s.r > x0 &&
-        Math.min(s.az, s.bz) - s.r < z0 + CHUNK &&
-        Math.max(s.az, s.bz) + s.r > z0,
-    );
-    const onRoad = (x: number, z: number) =>
-      roads.some((s) => {
+    const touches = (s: { ax: number; az: number; bx: number; bz: number; r: number }) =>
+      Math.min(s.ax, s.bx) - s.r < x0 + CHUNK &&
+      Math.max(s.ax, s.bx) + s.r > x0 &&
+      Math.min(s.az, s.bz) - s.r < z0 + CHUNK &&
+      Math.max(s.az, s.bz) + s.r > z0;
+    const roads = trailSegments(layout).filter(touches);
+    // Campos de trigo do editor: ali o tufo vira trigo (alto e dourado), em qualquer bioma.
+    const fields = trailSegments(layout, true).filter(touches);
+    const inside = (list: typeof roads, x: number, z: number) =>
+      list.some((s) => {
         const dx = s.bx - s.ax;
         const dz = s.bz - s.az;
         const len2 = dx * dx + dz * dz;
         const t = len2 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / len2)) : 0;
         return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < s.r;
       });
+    const onRoad = (x: number, z: number) => inside(roads, x, z);
     const cuts = (layout.dug ?? []).some(
       (d) => Math.abs(d.x - c.x) < CHUNK + (d.radius ?? 1) * 2 && Math.abs(d.z - c.z) < CHUNK + (d.radius ?? 1) * 2,
     );
@@ -153,7 +162,8 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       const tone = rng();
       const f = lerp(floresta, bn, BIOME_STEP, x, z);
       const green = lerp(campos, bn, BIOME_STEP, x, z) + f;
-      if (pick > green * green) continue;
+      const wheat = fields.length > 0 && inside(fields, x, z);
+      if (!wheat && pick > green * green) continue;
       if (roads.length && onRoad(x, z)) continue;
       const y = lerp(ground, gn, GROUND_STEP, x, z);
       if (y < sea + MIN_ABOVE_SEA + (tone - 0.5) * 1.2 || y > 34) continue;
@@ -184,11 +194,12 @@ export function createGrassField(scene: Scene, layout: LevelLayout): void {
       // baixo ficava no ar.
       const cs = Math.cos(yaw) * size;
       const sn = Math.sin(yaw) * size;
-      const sy = size * tall * (0.85 + 0.3 * patch);
+      const sy = size * tall * (0.85 + 0.3 * patch) * (wheat ? WHEAT_TALL : 1);
       matrices.push(cs, gx * cs - gz * sn, -sn, 0, 0, sy, 0, 0, sn, gx * sn + gz * cs, cs, 0, x, y - SINK, z, 1);
       const k = 0.86 + tone * 0.28;
       const warm = patch * 0.12;
-      colors.push(k * (1 + warm) * (1 - 0.45 * f), k * (1 - 0.28 * f), k * (1 - warm * 0.5) * (1 - 0.1 * f), 1);
+      if (wheat) colors.push(k * WHEAT_TINT[0] * (1 + warm), k * WHEAT_TINT[1], k * WHEAT_TINT[2], 1);
+      else colors.push(k * (1 + warm) * (1 - 0.45 * f), k * (1 - 0.28 * f), k * (1 - warm * 0.5) * (1 - 0.1 * f), 1);
     }
     c.count = matrices.length / 16;
     if (!c.count) {

@@ -1,5 +1,6 @@
-import { groundHeight, type LevelLayout } from '@ambar/shared';
-import { SLOPE_DEG } from './TerrainMaterial.ts';
+import { SLOPE_DEG } from './constants.ts';
+import type { LevelLayout } from './level.ts';
+import { groundHeight } from './terrain.ts';
 
 /**
  * Rochas desenhadas nos paredões da Camada 1: na faixa "paredão" de inclinação (acima de SLOPE_DEG.cascalho, a mesma
@@ -11,14 +12,17 @@ import { SLOPE_DEG } from './TerrainMaterial.ts';
  * laje tem uma face da frente mais em pé que o relevo (LEAN), apoiada no ponto do paredão na altura do meio dela, e
  * o topo plano no limite da camada de cima; como a camada de cima tem a face mais para trás, sobra um degrau.
  *
- * Só o desenho muda: a física continua no mapa de alturas. Por isso as lajes somem perto do topo (onde se pisa na
- * beira) e do pé do paredão (onde se anda encostado), e saem no máximo ROCK_OUT para fora do relevo.
+ * A física usa a mesma conta (cliffBaseSpans em terrain.ts): colisão, câmera e desenho batem. As lajes somem perto do
+ * topo (onde se pisa na beira) e do pé do paredão (onde se anda encostado), e saem no máximo ROCK_OUT do relevo.
  *
  * Tudo depende só da posição no mundo (e de groundHeight): pedaços vizinhos calculam o mesmo valor na emenda.
  */
 
-/** Em dev, `?rochas=0` na URL desliga as lajes (para comparar). */
-const OFF = !!import.meta.env?.DEV && new URLSearchParams(location.search).get('rochas') === '0';
+/** Desliga as lajes (em dev, `?rochas=0` no cliente, para comparar; a física do cliente fica igual ao desenho). */
+let OFF = false;
+export function setCliffRocksOff(off: boolean) {
+  OFF = off;
+}
 const RAD = Math.PI / 180;
 /** Inclinação (como subida por metro) em que as lajes começam e em que já estão inteiras. */
 const STEEP_START = Math.tan((SLOPE_DEG.cascalho - 4) * RAD);
@@ -72,8 +76,10 @@ const CHIP_DEPTH = 0.1;
 /** Topo e pé do paredão sem lajes (m): a beira onde se pisa fica onde a física diz. */
 const TOP_CLEAR = 0.35;
 const TOP_FADE = 2.4;
-const FOOT_CLEAR = 0.15;
-const FOOT_FADE = 1.0;
+const FOOT_CLEAR = 1.2;
+const FOOT_FADE = 4.5;
+/** Acima do nível do mar (m) onde começa o pé do paredão que entra na água. */
+const WATER_FOOT = 0.6;
 /** Limite da conversão de metros para o campo (g - y): na parede vertical do mapa a inclinação é enorme. */
 const MAX_STRETCH = 8;
 /** Até onde (m) procurar o paredão em volta da semente da coluna. */
@@ -210,7 +216,9 @@ export function cliffColumn(layout: LevelLayout, x: number, z: number): CliffCol
     w,
     k: Math.min(MAX_STRETCH, Math.sqrt(1 + s * s)),
     top: Math.max(...around),
-    bottom: Math.min(...around),
+    // Paredão que desce para dentro d'água: o pé conta a partir da água (mar e lagos de vale ficam no nível do mar).
+    // Sem isso as frestas e emendas abriam abaixo e logo acima da água e a lâmina aparecia em faixas na parede.
+    bottom: Math.max(Math.min(...around), (layout.seaLevel ?? -Infinity) + WATER_FOOT),
     ci,
     cj,
     sx: sx * BLOCK_W,

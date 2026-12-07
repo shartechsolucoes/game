@@ -21,6 +21,7 @@ const SLIDERS: SliderDef[] = [
     step: 0.1,
     format: (v) => `${Math.round(v * 100)}%`,
   },
+  { key: 'volume', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
   { key: 'fov', label: 'Campo de visão', min: 55, max: 100, step: 1, format: (v) => `${v}°` },
   {
     key: 'sensitivity',

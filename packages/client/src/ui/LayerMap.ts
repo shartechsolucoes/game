@@ -18,7 +18,7 @@ import {
   type Heightmap,
   type LevelLayout,
 } from '@ambar/shared';
-import { ROAD_PREFIX } from '../game/Trails.ts';
+import { ROAD_PREFIX, WHEAT_PREFIX } from '../game/Trails.ts';
 import illustrated from './layer1-mapa.json' with { type: 'json' };
 
 /** Pixels por metro da imagem pré-desenhada: um pouco mais que o radar usa, para continuar nítida ao girar. */
@@ -479,7 +479,11 @@ function drawTrails(ctx: CanvasRenderingContext2D, level: LevelLayout): void {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (const [kind, pts] of byKind) {
-    ctx.strokeStyle = kind.startsWith(ROAD_PREFIX) ? 'rgba(178, 172, 160, 0.95)' : 'rgba(226, 196, 138, 0.95)';
+    ctx.strokeStyle = kind.startsWith(ROAD_PREFIX)
+      ? 'rgba(178, 172, 160, 0.95)'
+      : kind.startsWith(WHEAT_PREFIX)
+        ? 'rgba(222, 184, 74, 0.8)'
+        : 'rgba(226, 196, 138, 0.95)';
     let start = 0;
     for (let i = 1; i <= pts.length; i++) {
       const end = i === pts.length || Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) > TRAIL_MAX_LINK;

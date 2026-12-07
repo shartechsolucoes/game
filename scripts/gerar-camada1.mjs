@@ -28,6 +28,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gravarAlturas } from './layer1-dados.mjs';
 import { aplainarAreas } from './areas-planas-camada1.mjs';
+import { removerMesasLava } from './remover-mesas-lava-camada1.mjs';
+import { trocarBiomas } from './biomas-areas-camada1.mjs';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ARQ = join(RAIZ, 'packages', 'shared', 'src', 'layer1-height.json');
@@ -66,13 +68,17 @@ const MC = meta.cols;
 const MR = meta.rows;
 const MN = MC * MR;
 const mcell = meta.cell * ESCALA; // m por célula do modelo
-const { data: rg, info: rgInfo } = await sharp(join(MAPA, 'relevo-camada1.png')).raw().toBuffer({ resolveWithObject: true });
+const { data: rg, info: rgInfo } = await sharp(join(MAPA, 'relevo-camada1.png'))
+  .raw()
+  .toBuffer({ resolveWithObject: true });
 const alt16 = new Uint16Array(MN);
 for (let k = 0; k < MN; k++) alt16[k] = rg[k * rgInfo.channels] * 256 + rg[k * rgInfo.channels + 1];
-const { data: cor } = await sharp(join(MAPA, 'cor-camada1.webp')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+const { data: cor } = await sharp(join(MAPA, 'cor-camada1.webp'))
+  .ensureAlpha()
+  .raw()
+  .toBuffer({ resolveWithObject: true });
 const d = new Float32Array(MN); // unidades acima da base; NaN = vazio
-for (let k = 0; k < MN; k++)
-  d[k] = alt16[k] ? meta.y0 + ((alt16[k] - 1) / 65000) * (meta.y1 - meta.y0) - BASE : NaN;
+for (let k = 0; k < MN; k++) d[k] = alt16[k] ? meta.y0 + ((alt16[k] - 1) / 65000) * (meta.y1 - meta.y0) - BASE : NaN;
 const viz = (k) => {
   const i = k % MC;
   return [i > 0 ? k - 1 : -1, i < MC - 1 ? k + 1 : -1, k - MC, k + MC < MN ? k + MC : -1];
@@ -226,7 +232,7 @@ const agua = new Uint8Array(MN);
     const lago = pintada[l] / bComp.sizes[l] > 0.5;
     return lago && bComp.sizes[l] >= 2000 ? SALTO : bComp.sizes[l] >= 200 ? SALTO_MEDIO : 0;
   };
-  for (let mudou = true; mudou; ) {
+  for (let mudou = true; mudou;) {
     mudou = false;
     const dist = new Int16Array(MN).fill(-1);
     const par = new Int32Array(MN).fill(-1);
@@ -245,7 +251,8 @@ const agua = new Uint8Array(MN);
         if (baixo[q] && !agua[q] && dist[q] <= limite(bComp.label[q])) {
           const l = bComp.label[q];
           for (let w = 0; w < MN; w++) if (bComp.label[w] === l) agua[w] = 1;
-          for (let p = q; p >= 0 && dist[p] > 0; p = par[p]) for (const w of [p, ...viz(p)]) if (w >= 0 && !sea[w]) agua[w] = 1;
+          for (let p = q; p >= 0 && dist[p] > 0; p = par[p])
+            for (const w of [p, ...viz(p)]) if (w >= 0 && !sea[w]) agua[w] = 1;
           mudou = true;
           break;
         }
@@ -330,7 +337,10 @@ const nx = meta.minX + nasc.i * meta.cell; // unidades do modelo
 const nz = meta.minZ + nasc.j * meta.cell;
 const SEA = -Math.round(nasc.y * 100) / 100; // nível do mar relativo ao nascimento
 // Mundo: x = leste, z = norte (a linha do modelo cresce para o sul).
-const toModel = (x, z) => ({ i: (nx + x / ESCALA - meta.minX) / meta.cell, j: (nz - z / ESCALA - meta.minZ) / meta.cell });
+const toModel = (x, z) => ({
+  i: (nx + x / ESCALA - meta.minX) / meta.cell,
+  j: (nz - z / ESCALA - meta.minZ) / meta.cell,
+});
 const MUNDO = {
   minX: Math.floor((meta.minX - nx) * ESCALA - MARGEM),
   maxX: Math.ceil((meta.minX + (MC - 1) * meta.cell - nx) * ESCALA + MARGEM),
@@ -399,6 +409,8 @@ for (let it = 0; it < 2; it++) {
     }
   grid = next;
 }
+// Trocas de bioma que o usuário pediu (assets-src/mapa/biomas-areas-camada1.json).
+await trocarBiomas(grid, { cols: bCols, rows: bRows, minX: MUNDO.minX, minZ: MUNDO.minZ, cell: BC });
 const biomaAt = (x, z) =>
   grid[
     Math.min(bRows - 1, Math.max(0, Math.round((z - MUNDO.minZ) / BC))) * bCols +
@@ -461,7 +473,13 @@ for (let lj = 0; lj < lRows; lj++)
     const z = MUNDO.minZ + lj * LC;
     let n = 0;
     let nc = 0;
-    for (const [s, t] of [[0, 0], [-1.5, 0], [1.5, 0], [0, -1.5], [0, 1.5]]) {
+    for (const [s, t] of [
+      [0, 0],
+      [-1.5, 0],
+      [1.5, 0],
+      [0, -1.5],
+      [0, 1.5],
+    ]) {
       const { i, j } = toModel(x + s, z + t);
       const ii = Math.round(i);
       const jj = Math.round(j);
@@ -472,9 +490,18 @@ for (let lj = 0; lj < lRows; lj++)
       if (cratera[k]) nc++;
     }
     // Laranja vale perto do vulcão (o cone claro em volta da cratera pode ter outro bioma; a areia do deserto não).
-    const vulcao = [[0, 0], [24, 0], [-24, 0], [0, 24], [0, -24]].some(([s, t]) => biomaAt(x + s, z + t) === 'v');
+    const vulcao = [
+      [0, 0],
+      [24, 0],
+      [-24, 0],
+      [0, 24],
+      [0, -24],
+    ].some(([s, t]) => biomaAt(x + s, z + t) === 'v');
     lava += nc >= 3 || (n + nc >= 3 && vulcao) ? '1' : '0';
   }
+// Lava em pedestal acima do campo (recusado pelo usuário): sai da máscara; o relevo fica.
+const lavaObj = { minX: MUNDO.minX, minZ: MUNDO.minZ, cell: LC, cols: lCols, rows: lRows, data: lava };
+console.log(removerMesasLava(lavaObj, out, { cols, rows, minX: MUNDO.minX, minZ: MUNDO.minZ, cell: C }).join(' | '));
 await writeFile(
   BIOMAS,
   JSON.stringify({
@@ -484,13 +511,13 @@ await writeFile(
     cols: bCols,
     rows: bRows,
     data: grid.join(''),
-    lava: { minX: MUNDO.minX, minZ: MUNDO.minZ, cell: LC, cols: lCols, rows: lRows, data: lava },
+    lava: lavaObj,
   }),
 );
 const terra = out.reduce((n, v) => n + (v / 100 > SEA ? 1 : 0), 0);
 console.log(
   `Mapa ${cols} x ${rows} (${MUNDO.maxX - MUNDO.minX} x ${MUNDO.maxZ - MUNDO.minZ} m), terra ${((terra * C * C) / 1e6).toFixed(2)} km², ` +
-    `mar em ${SEA} m (relativo ao nascimento), biomas ${bCols} x ${bRows}, lava em ${[...lava].filter((c) => c === '1').length * LC * LC} m².`,
+    `mar em ${SEA} m (relativo ao nascimento), biomas ${bCols} x ${bRows}, lava em ${[...lavaObj.data].filter((c) => c === '1').length * LC * LC} m².`,
 );
 
 /** Prévia rápida (2 m por pixel): relevo sombreado com a cor do bioma, sem gravar o mapa. */
@@ -525,6 +552,8 @@ async function previa(arq) {
       px[k * 3 + 1] = Math.max(0, Math.min(255, c[1]));
       px[k * 3 + 2] = Math.max(0, Math.min(255, c[2]));
     }
-  await sharp(px, { raw: { width: W, height: H, channels: 3 } }).png().toFile(arq);
+  await sharp(px, { raw: { width: W, height: H, channels: 3 } })
+    .png()
+    .toFile(arq);
   console.log(`Prévia ${W} x ${H} em ${arq}; mar ${SEA} m, nascimento no modelo (${nx.toFixed(3)}, ${nz.toFixed(3)}).`);
 }

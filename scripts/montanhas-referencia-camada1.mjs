@@ -101,8 +101,14 @@ async function lerModelo(nome) {
   let topo = 1;
   for (const v of i16) topo = Math.max(topo, v);
   const alt = Float32Array.from(i16, (v) => (v < 0 ? -1 : v / topo));
-  const cor = await sharp(join(MODELOS, `${nome}-cor.png`)).ensureAlpha().raw().toBuffer();
-  const parede = await sharp(join(MODELOS, `${nome}-parede.png`)).ensureAlpha().raw().toBuffer();
+  const cor = await sharp(join(MODELOS, `${nome}-cor.png`))
+    .ensureAlpha()
+    .raw()
+    .toBuffer();
+  const parede = await sharp(join(MODELOS, `${nome}-parede.png`))
+    .ensureAlpha()
+    .raw()
+    .toBuffer();
   const cel = j.proporcao.largura / (j.cols - 1);
   // Extensão da forma (onde sobe acima de 3% do pico), em unidades do modelo.
   let x0 = Infinity;
@@ -149,7 +155,10 @@ function lerNoModelo(m, a, b) {
   const B = Math.max(0, m.alt[q + 1]);
   const C = Math.max(0, m.alt[q + m.cols]);
   const D = Math.max(0, m.alt[q + m.cols + 1]);
-  return { a: (A * (1 - tx) + B * tx) * (1 - tz) + (C * (1 - tx) + D * tx) * tz, k: Math.round(fj) * m.cols + Math.round(fi) };
+  return {
+    a: (A * (1 - tx) + B * tx) * (1 - tz) + (C * (1 - tx) + D * tx) * tz,
+    k: Math.round(fj) * m.cols + Math.round(fi),
+  };
 }
 
 /** 0 onde nada pode mudar (nascimento, caverna, áreas planas, edições salvas), 1 longe disso. */
@@ -373,7 +382,8 @@ export async function mesclarMontanhas(alturas, hm, protegidos = [], { gravar = 
     let melhor = Infinity;
     nomes.forEach((nome, t) => {
       const m = modelos.get(nome);
-      const d = Math.abs(Math.log(m.longo / m.curto) - prop) + 0.3 * hash(p.i, p.j, 31 + t) + REVEZA * (usos.get(nome) ?? 0);
+      const d =
+        Math.abs(Math.log(m.longo / m.curto) - prop) + 0.3 * hash(p.i, p.j, 31 + t) + REVEZA * (usos.get(nome) ?? 0);
       if (d < melhor) {
         melhor = d;
         escolhido = nome;
@@ -447,7 +457,13 @@ export async function mesclarMontanhas(alturas, hm, protegidos = [], { gravar = 
         const q = j * cols + i;
         if (v > formaModelo[q]) formaModelo[q] = v;
       }
-    resumo.push({ modelo: r.modelo.nome, bioma: r.bioma, x: Math.round(r.x), z: Math.round(r.z), pico: Math.round(r.pico) });
+    resumo.push({
+      modelo: r.modelo.nome,
+      bioma: r.bioma,
+      x: Math.round(r.x),
+      z: Math.round(r.z),
+      pico: Math.round(r.pico),
+    });
   }
   let mudou = 0;
   for (let j = 0; j < rows; j++)
@@ -537,7 +553,8 @@ export async function mesclarMontanhas(alturas, hm, protegidos = [], { gravar = 
       const pya = Math.max(0, Math.floor(((mj - 0.5) * MASCARA * IH) / fundura));
       const pxb = Math.min(IW, Math.ceil(((mi + 0.5) * MASCARA * IW) / largura));
       const pyb = Math.min(IH, Math.ceil(((mj + 0.5) * MASCARA * IH) / fundura));
-      for (let py = pya; py < pyb; py++) for (let px = pxa; px < pxb; px++) mx = Math.max(mx, chao[(py * IW + px) * 4 + 3]);
+      for (let py = pya; py < pyb; py++)
+        for (let px = pxa; px < pxb; px++) mx = Math.max(mx, chao[(py * IW + px) * 4 + 3]);
       mascara += String(Math.min(9, Math.round((mx / 255) * 9)));
     }
   if (gravar) {
@@ -644,7 +661,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         const base = [150, 170, 120];
         for (let c = 0; c < 3; c++) out[o + c] = Math.min(255, (base[c] * (1 - a) + chao[q + c] * a) * s);
       }
-    await sharp(out, { raw: { width: W, height: H, channels: 3 } }).png().toFile(previa);
+    await sharp(out, { raw: { width: W, height: H, channels: 3 } })
+      .png()
+      .toFile(previa);
     console.log(`Prévia em ${previa}.`);
   } else {
     const pasta = join(RAIZ, 'packages', 'server', 'backups');

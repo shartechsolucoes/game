@@ -37,7 +37,11 @@ function walk(level: LevelLayout, s: MoveState, pts: { x: number; z: number }[],
     const d = Math.hypot(p.x - s.x, p.z - s.z);
     if (d < (at === pts.length - 1 ? reach : 0.8)) {
       if (at === pts.length - 1) {
-        check(label, rock === 0, `${(f * DT).toFixed(1)} s, pés em ${s.y.toFixed(2)} m${rock ? `, ${rock} quadros na rocha` : ''}`);
+        check(
+          label,
+          rock === 0,
+          `${(f * DT).toFixed(1)} s, pés em ${s.y.toFixed(2)} m${rock ? `, ${rock} quadros na rocha` : ''}`,
+        );
         return s;
       }
       at++;
@@ -47,7 +51,11 @@ function walk(level: LevelLayout, s: MoveState, pts: { x: number; z: number }[],
     applyInput(s, { seq: f, forward: 1, right: 0, jump: false, sprint: false, yaw, pitch: 0, dt: DT }, DT, level);
     if (inRock(level, s)) rock++;
   }
-  check(label, false, `parou em (${s.x.toFixed(1)}, ${s.y.toFixed(2)}, ${s.z.toFixed(1)}), alvo ${at + 1}/${pts.length}`);
+  check(
+    label,
+    false,
+    `parou em (${s.x.toFixed(1)}, ${s.y.toFixed(2)}, ${s.z.toFixed(1)}), alvo ${at + 1}/${pts.length}`,
+  );
   return s;
 }
 

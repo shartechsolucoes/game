@@ -39,7 +39,7 @@ export function setGrassBenders(points: { x: number; y: number; z: number }[]) {
  * últimos `edge` m antes de `end` todos somem. Cada tufo tem uma posição sorteada (grassRank, 0 a 1) e encolhe até o
  * chão quando a fração passa por ela: some aos poucos em vez de piscar.
  */
-export const FIELD_FADE = { full: 10, end: 44, share: 0.14, edge: 6 } as const;
+export const FIELD_FADE = { full: 12, end: 54, share: 0.14, edge: 6 } as const;
 
 /** Fração dos tufos do gramado que aparece a `dist` m da câmera (a mesma conta do shader). */
 export function fieldKeep(dist: number): number {
@@ -163,7 +163,8 @@ export class GrassWindPlugin extends MaterialPluginBase {
     const { full, end, share, edge } = FIELD_FADE;
     const f = (n: number) => n.toFixed(4);
     // Distância em que este tufo troca de molde (sorteada pelo rank, para a troca não sair em linha).
-    const lodAt = (rank: string) => `${f(FIELD_LOD_SWITCH.at)} + (fract(${rank} * 37.0) - 0.5) * ${f(FIELD_LOD_SWITCH.band)}`;
+    const lodAt = (rank: string) =>
+      `${f(FIELD_LOD_SWITCH.at)} + (fract(${rank} * 37.0) - 0.5) * ${f(FIELD_LOD_SWITCH.band)}`;
     const lodSide = (rank: string) =>
       this.field === 'near' ? `step(gdist, ${lodAt(rank)})` : `step(${lodAt(rank)}, gdist)`;
     if (shaderLanguage === ShaderLanguage.WGSL) {
@@ -242,7 +243,7 @@ attribute float grassRank;`
 
 /** Gramado: altura (m) da lâmina mais alta e raio (m) do tufo. */
 const FIELD_HEIGHT = 0.3;
-export const FIELD_RADIUS = 0.36;
+export const FIELD_RADIUS = 0.48;
 /** Lâminas por tufo e metade da largura (m) da base: de perto, muitas e finíssimas; ao longe, poucas e mais largas. */
 const FIELD_LOD = {
   near: { blades: 130, half: 0.0022 },

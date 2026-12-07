@@ -308,7 +308,11 @@ export function woodBridgeDug(
       let dip = 0;
       for (let q = 0; q <= 8; q++) {
         const u = u0 + ((u1 - u0) * q) / 8;
-        dip = Math.max(dip, yAt(u0) + ((yAt(u1) - yAt(u0)) * q) / 8 - yAt(u), yAt(u) - yAt(u0) - ((yAt(u1) - yAt(u0)) * q) / 8);
+        dip = Math.max(
+          dip,
+          yAt(u0) + ((yAt(u1) - yAt(u0)) * q) / 8 - yAt(u),
+          yAt(u) - yAt(u0) - ((yAt(u1) - yAt(u0)) * q) / 8,
+        );
       }
       for (const side of [-1, 1])
         box(

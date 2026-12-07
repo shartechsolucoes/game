@@ -1,0 +1,29 @@
+{
+  "_": "Trocas de bioma pedidas pelo usuário na Camada 1 (scripts/biomas-areas-camada1.mjs). Polígono em metros do mundo (x leste, z norte); dentro dele as células da grade de biomas com uma letra de `de` viram `para` (c campos, f floresta, d deserto, n neve, v vulcão).",
+  "areas": [
+    {
+      "nome": "sem neve nas montanhas verdes do noroeste",
+      "de": "n",
+      "para": "c",
+      "poligono": [
+        [-527, 648],
+        [-47, 648],
+        [-47, 153],
+        [-527, 153]
+      ]
+    },
+    {
+      "nome": "sem deserto na serra do meio e no campo ao lado",
+      "de": "d",
+      "para": "c",
+      "poligono": [
+        [-347, 183],
+        [103, 183],
+        [193, 33],
+        [193, -177],
+        [73, -229],
+        [-347, -229]
+      ]
+    }
+  ]
+}
