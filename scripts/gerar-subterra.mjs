@@ -23,17 +23,21 @@ const PREVIA = arg('--previa') ?? join(RAIZ, 'assets-src', 'mapa', 'subterra-pre
 const SO_PREVIA = process.argv.includes('--so-previa');
 const SAIDA = join(RAIZ, 'packages', 'shared', 'src', 'subterra.json');
 
-// Mapa: quadrado de 600 m com o nascimento na origem, um ponto por metro.
-const MEIO = 300;
+// Mapa: quadrado de 800 m com o nascimento na origem, um ponto por metro.
+const MEIO = 400;
 const CELL = 1;
 const N = (2 * MEIO) / CELL + 1;
 /** Ponto da Camada 1 que fica sobre a origem da Subterra (a boca da caverna atual, ver cave.ts). */
 const ORIGEM_NA_SUPERFICIE = { x: 372, z: -199.5 };
 
 /** Quantos salões, além do da chegada. */
-const SALOES = 13;
+const SALOES = 30;
 /** Espaço mínimo de rocha (m) entre dois salões. */
-const VAO_ENTRE_SALOES = 42;
+const VAO_ENTRE_SALOES = 20;
+/** Chance de um túnel ganhar um beco lateral (galeria sem saída que termina numa câmara pequena). */
+const BECO_CHANCE = 0.75;
+/** Distorção (m) do plano antes de medir as paredes: some o círculo dos salões e o tubo reto dos túneis. */
+const TORCE = 11;
 /** Inclinação máxima (m por m) do chão de um túnel entre dois salões. */
 const RAMPA_MAX = 0.22;
 /** Fundura (m) desejada do abismo abaixo do chão do salão (a queda de ~22 m mata; esta tira boa parte da vida). */
@@ -87,12 +91,12 @@ const limita = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const saloes = [{ nome: 'Salão da Chegada', x: 0, z: 0, r: 22, H: 12, chao: 0 }];
 for (let tent = 0; tent < 20000 && saloes.length < SALOES + 1; tent++) {
-  const r = entre(16, 40);
+  const r = entre(18, 48);
   const lim = MEIO - 30 - r * 1.3;
   const x = entre(-lim, lim);
   const z = entre(-lim, lim);
   if (saloes.every((s) => Math.hypot(s.x - x, s.z - z) >= (s.r + r) * 1.3 + VAO_ENTRE_SALOES))
-    saloes.push({ nome: '', x, z, r, H: limita(0.45 * r + entre(-2, 6), 8, 26), chao: NaN });
+    saloes.push({ nome: '', x, z, r, H: limita(0.4 * r + entre(-1, 7), 9, 26), chao: NaN });
 }
 if (saloes.length < SALOES + 1) throw new Error(`só coube ${saloes.length} salões`);
 
@@ -138,10 +142,10 @@ while (fila.length) {
 const tuneis = arvore.map((p) => ({ a: p.a, b: p.b }));
 let atalhos = 0;
 for (const p of sobras) {
-  if (atalhos >= Math.round(SALOES * 0.3)) break;
+  if (atalhos >= Math.round(SALOES * 0.45)) break;
   const A = saloes[p.a];
   const B = saloes[p.b];
-  if (Math.abs(A.chao - B.chao) > RAMPA_MAX * util(A, B) || p.L > 230) continue;
+  if (Math.abs(A.chao - B.chao) > RAMPA_MAX * util(A, B) || p.L > 200) continue;
   // Não atravessa outro salão no caminho.
   const corta = saloes.some((s, k) => {
     if (k === p.a || k === p.b) return false;
@@ -164,9 +168,44 @@ porFundura.forEach((s, k) => {
   saloes[s.i].bioma = k === porFundura.length - 1 ? 'l' : f < 0.34 ? 'f' : f < 0.67 ? 'r' : 'c';
 });
 const NOMES = {
-  f: ['Gruta dos Fungos', 'Câmara Luminosa', 'Bosque de Esporos', 'Gruta do Musgo', 'Câmara do Orvalho', 'Grota Verde'],
-  r: ['Salão das Raízes', 'Galeria Antiga', 'Câmara dos Ossos', 'Salão do Eco'],
-  c: ['Galeria de Âmbar', 'Veio Dourado', 'Câmara dos Cristais', 'Coração de Âmbar'],
+  f: [
+    'Gruta dos Fungos',
+    'Câmara Luminosa',
+    'Bosque de Esporos',
+    'Gruta do Musgo',
+    'Câmara do Orvalho',
+    'Grota Verde',
+    'Jardim Pálido',
+    'Gruta das Lanternas',
+    'Câmara do Limo',
+    'Ninho de Esporos',
+    'Grota Azul',
+    'Salão do Brilho',
+  ],
+  r: [
+    'Salão das Raízes',
+    'Galeria Antiga',
+    'Câmara dos Ossos',
+    'Salão do Eco',
+    'Gruta das Tramas',
+    'Câmara Seca',
+    'Salão dos Troncos',
+    'Gruta do Vento',
+    'Câmara Esquecida',
+    'Galeria Funda',
+  ],
+  c: [
+    'Galeria de Âmbar',
+    'Veio Dourado',
+    'Câmara dos Cristais',
+    'Coração de Âmbar',
+    'Gruta do Mel',
+    'Salão das Facetas',
+    'Câmara do Sol Preso',
+    'Veio Velho',
+    'Galeria do Ouro Velho',
+    'Gruta das Lascas',
+  ],
   l: ['Fornalha'],
 };
 const usados = { f: 0, r: 0, c: 0, l: 0 };
@@ -239,11 +278,13 @@ function trilho(A, B, chaoA, chaoB, s, rA = A.r, rB = B.r) {
   const passos = Math.max(4, Math.round(L / 5));
   const nx = -(B.z - A.z) / L;
   const nz = (B.x - A.x) / L;
-  const amp = entre(6, 18);
+  const amp = entre(10, 26);
   const pts = [];
   for (let k = 0; k <= passos; k++) {
     const t = k / passos;
-    const lado = amp * Math.sin(Math.PI * t) * ruido(t * L * 0.03, 0.5, s);
+    // Duas ondas: a curva larga e o zigue-zague curto, os dois somem nas pontas.
+    const lado =
+      Math.sin(Math.PI * t) * (amp * ruido(t * L * 0.025, 0.5, s) + amp * 0.3 * ruido(t * L * 0.09, 1.5, s + 7));
     pts.push({ x: A.x + (B.x - A.x) * t + nx * lado, z: A.z + (B.z - A.z) * t + nz * lado, t, s: 0 });
   }
   for (let k = 1; k < pts.length; k++)
@@ -271,14 +312,70 @@ function trilho(A, B, chaoA, chaoB, s, rA = A.r, rB = B.r) {
     sA = meio - 5;
     sB = meio + 5;
   }
-  return { pts, chaoA, chaoB, sA, sB, w: entre(2.6, 4.2), H: entre(4.6, 7), s };
+  return { pts, chaoA, chaoB, sA, sB, w: entre(3.2, 6.5), H: entre(5.5, 9.5), s };
 }
 /** Chão do túnel a `sv` metros do começo do caminho. */
 const chaoDoTrilho = (tr, sv) => tr.chaoA + (tr.chaoB - tr.chaoA) * limita((sv - tr.sA) / (tr.sB - tr.sA), 0, 1);
-const trilhos = tuneis.map((t, k) => trilho(saloes[t.a], saloes[t.b], saloes[t.a].chao, saloes[t.b].chao, 100 + k));
+const trilhos = tuneis.map((t, k) => ({
+  ...trilho(saloes[t.a], saloes[t.b], saloes[t.a].chao, saloes[t.b].chao, 100 + k),
+  bioA: saloes[t.a].bioma,
+  bioB: saloes[t.b].bioma,
+}));
 const saidaAbismo = abismo
-  ? trilho({ x: abismo.px, z: abismo.pz }, saloes[abismo.b], abismo.fundo, saloes[abismo.b].chao, 99, abismo.pr)
+  ? {
+      ...trilho({ x: abismo.px, z: abismo.pz }, saloes[abismo.b], abismo.fundo, saloes[abismo.b].chao, 99, abismo.pr),
+      bioA: saloes[abismo.b].bioma,
+      bioB: saloes[abismo.b].bioma,
+    }
   : null;
+
+// Becos: galerias laterais sem saída que saem do meio de um túnel e terminam numa câmara pequena (mais chão para
+// explorar, coletáveis escondidos). A câmara fica longe dos salões e dos outros túneis.
+const camaras = [];
+const becos = [];
+trilhos.slice().forEach((tr, k) => {
+  if (rng() > BECO_CHANCE) return;
+  const sv = tr.sA + (tr.sB - tr.sA) * entre(0.3, 0.7);
+  let q = 0;
+  while (q + 2 < tr.pts.length && tr.pts[q + 1].s < sv) q++;
+  const P = tr.pts[q];
+  const Q = tr.pts[q + 1];
+  const dl = Math.max(1e-6, Math.hypot(Q.x - P.x, Q.z - P.z));
+  const u = (sv - P.s) / Math.max(1e-6, Q.s - P.s);
+  const x0 = P.x + (Q.x - P.x) * u;
+  const z0 = P.z + (Q.z - P.z) * u;
+  const lado = rng() < 0.5 ? 1 : -1;
+  const giro = entre(-0.6, 0.6);
+  const nx = (-(Q.z - P.z) / dl) * lado;
+  const nz = ((Q.x - P.x) / dl) * lado;
+  const dx = nx * Math.cos(giro) - nz * Math.sin(giro);
+  const dz = nx * Math.sin(giro) + nz * Math.cos(giro);
+  const r = entre(7, 15);
+  const comp = entre(22, 48) + r;
+  const C = { x: x0 + dx * comp, z: z0 + dz * comp, r };
+  if (Math.max(Math.abs(C.x), Math.abs(C.z)) > MEIO - 25 - r * 1.3) return;
+  if (saloes.some((S) => Math.hypot(S.x - C.x, S.z - C.z) < S.r * 1.3 + r * 1.3 + 14)) return;
+  if (camaras.some((o) => Math.hypot(o.x - C.x, o.z - C.z) < o.r + r + 20)) return;
+  // Longe dos outros túneis: a câmara e o meio do beco.
+  const meio = { x: (x0 + C.x) / 2, z: (z0 + C.z) / 2 };
+  const outros = [...trilhos.filter((o) => o !== tr), ...becos, ...(saidaAbismo ? [saidaAbismo] : [])];
+  if (outros.some((o) => pertoDoTrilho(o, C.x, C.z).d < r * 1.3 + o.w + 12)) return;
+  if (outros.some((o) => pertoDoTrilho(o, meio.x, meio.z).d < o.w + 14)) return;
+  if (abismo && Math.hypot(abismo.px - C.x, abismo.pz - C.z) < abismo.pr + r + 20) return;
+  const chao0 = chaoDoTrilho(tr, sv);
+  const bio = sv < (tr.sA + tr.sB) / 2 ? tr.bioA : tr.bioB;
+  C.chao = Math.round((chao0 + entre(-2.5, 1.5)) * 10) / 10;
+  C.H = limita(0.5 * r + entre(1, 5), 6, 13);
+  C.bioma = bio;
+  camaras.push(C);
+  const b = trilho({ x: x0, z: z0 }, C, chao0, C.chao, 300 + k, 0.5, r);
+  b.w = Math.min(b.w, tr.w) * entre(0.7, 0.95);
+  b.H = Math.min(b.H, tr.H);
+  b.bioA = bio;
+  b.bioB = bio;
+  becos.push(b);
+});
+const galerias = [...trilhos, ...becos];
 
 // ---------------------------------------------------------------------------------------------------------------
 // Campo: para cada ponto, a altura livre (h) e o chão (f). Teto = f + h; h negativo é rocha.
@@ -319,32 +416,50 @@ const caixa = (tr, folga) => {
   }
   return { x0: x0 - folga, x1: x1 + folga, z0: z0 - folga, z1: z1 + folga };
 };
-for (const tr of trilhos) tr.caixa = caixa(tr, tr.w * 1.6 + 6);
+for (const tr of galerias) tr.caixa = caixa(tr, tr.w * 1.6 + 6 + TORCE);
 if (saidaAbismo) saidaAbismo.caixa = caixa(saidaAbismo, saidaAbismo.w * 1.6 + 6);
 
-/** Uma feição (salão ou túnel) no ponto: altura livre, chão e de qual salão é o bioma. */
+/**
+ * As feições (salões, câmaras e túneis) no ponto: `d` = metros para dentro da parede (negativo na rocha), medido no
+ * plano torcido (as paredes saem em lóbulos e reentrâncias, não em círculo nem em tubo); altura (H), fundura da curva
+ * da parede (E), subida do cascalho junto da parede (rise), chão e bioma.
+ */
 function feicoes(x, z) {
   const out = [];
-  for (let i = 0; i < saloes.length; i++) {
-    const A = saloes[i];
-    const dc = Math.hypot(x - A.x, z - A.z);
+  const wx = x + TORCE * fbm(x / 38, z / 38, 3);
+  const wz = z + TORCE * fbm(x / 38 + 17.3, z / 38 - 9.1, 4);
+  const salas = [...saloes, ...camaras];
+  for (let i = 0; i < salas.length; i++) {
+    const A = salas[i];
+    const dc = Math.hypot(wx - A.x, wz - A.z);
     if (dc > A.r * 1.4 + 8) continue;
-    const ang = Math.atan2(x - A.x, z - A.z);
-    const R = A.r * (1 + 0.2 * fbm(Math.sin(ang) * 2.2 + i * 7, Math.cos(ang) * 2.2, 11));
-    const d = R - dc;
-    const H = A.H * (1 + 0.18 * fbm(x / 9, z / 9, 21));
-    const chao = A.chao + 0.7 * fbm(x / 14, z / 14, 31);
-    out.push({ h: arco(d, H, Math.min(H * 0.9, A.r * 0.5)), chao, bioma: A.bioma });
+    const ang = Math.atan2(wx - A.x, wz - A.z);
+    const R = A.r * (1 + 0.24 * fbm(Math.sin(ang) * 2.4 + i * 7, Math.cos(ang) * 2.4, 11));
+    const H = A.H * (1 + 0.2 * fbm(x / 9, z / 9, 21));
+    out.push({
+      d: R - dc,
+      H,
+      E: Math.min(H * 0.9, A.r * 0.45),
+      rise: Math.min(4, A.r * 0.12),
+      chao: A.chao + 1.1 * fbm(x / 16, z / 16, 31),
+      bioma: A.bioma,
+    });
   }
-  for (const tr of trilhos) {
+  for (const tr of galerias) {
     const c = tr.caixa;
     if (x < c.x0 || x > c.x1 || z < c.z0 || z > c.z1) continue;
-    const { d: dl, t, s: sv } = pertoDoTrilho(tr, x, z);
-    const w = tr.w * (1 + 0.25 * ruido(t * 12, 3.3, tr.s));
-    const H = tr.H * (1 + 0.15 * fbm(x / 7, z / 7, 41));
-    const chao = chaoDoTrilho(tr, sv) + 0.3 * Math.sin(Math.PI * t) * fbm(x / 10, z / 10, 51);
-    const tun = tuneis[trilhos.indexOf(tr)];
-    out.push({ h: arco(w - dl, H, Math.min(H * 0.9, w)), chao, bioma: saloes[t < 0.5 ? tun.a : tun.b].bioma });
+    const { d: dl, t, s: sv } = pertoDoTrilho(tr, wx, wz);
+    // Largura que muda ao longo do caminho: aperta (passagem) e abre (galeria) a cada poucas dezenas de metros.
+    const w = tr.w * (1 + 0.42 * ruido(sv / 17, 3.3, tr.s) + 0.15 * ruido(sv / 5, 8.1, tr.s));
+    const H = tr.H * (1 + 0.2 * fbm(x / 7, z / 7, 41));
+    out.push({
+      d: w - dl,
+      H,
+      E: Math.min(H * 0.9, w),
+      rise: Math.min(1.6, w * 0.3),
+      chao: chaoDoTrilho(tr, sv) + 0.45 * Math.sin(Math.PI * t) * fbm(x / 10, z / 10, 51),
+      bioma: t < 0.5 ? tr.bioA : tr.bioB,
+    });
   }
   return out;
 }
@@ -376,32 +491,111 @@ const pocas = [];
 }
 
 console.time('campo');
+// Primeira passada: a união suave das feições (junta as bocas dos túneis aos salões sem quina) e os parâmetros
+// misturados por peso. A segunda usa `fundo` (metros para dentro da parede) para pôr estalactites e estalagmites
+// só longe das paredes, olhando o centro de cada uma.
+const SUAVE = 2.5;
+const fundo = new Float32Array(N * N).fill(-50);
+const campoH = new Float32Array(N * N);
+const campoE = new Float32Array(N * N);
+const campoR = new Float32Array(N * N);
+const campoC = new Float32Array(N * N);
+const campoB = new Uint8Array(N * N).fill(120);
 for (let j = 0; j < N; j++) {
   const z = -MEIO + j * CELL;
   for (let i = 0; i < N; i++) {
     const x = -MEIO + i * CELL;
     const k = j * N + i;
     const fs = feicoes(x, z);
+    if (!fs.length) continue;
+    let dm = -Infinity;
+    let melhor = fs[0];
+    for (const ft of fs)
+      if (ft.d > dm) {
+        dm = ft.d;
+        melhor = ft;
+      }
+    let soma = 0;
+    let H = 0;
+    let E = 0;
+    let R = 0;
+    let C = 0;
+    for (const ft of fs) {
+      const w = Math.exp((ft.d - dm) / SUAVE);
+      soma += w;
+      H += w * ft.H;
+      E += w * ft.E;
+      R += w * ft.rise;
+      C += w * ft.chao;
+    }
+    fundo[k] = dm + SUAVE * Math.log(soma);
+    campoH[k] = H / soma;
+    campoE[k] = E / soma;
+    campoR[k] = R / soma;
+    campoC[k] = C / soma;
+    campoB[k] = melhor.bioma.charCodeAt(0);
+  }
+}
+
+/** Espeleotemas numa grade torta de PONTA m: estalactite (pendura do teto) ou estalagmite (sobe do chão). */
+const PONTA = 6;
+function pontas(x, z, ci, cj) {
+  const px = (ci + 0.15 + 0.7 * hash(ci, cj, 90)) * PONTA;
+  const pz = (cj + 0.15 + 0.7 * hash(ci, cj, 91)) * PONTA;
+  const tipo = hash(ci, cj, 92);
+  const kind = tipo < 0.3 ? 'cima' : tipo < 0.44 ? 'baixo' : null;
+  if (!kind) return null;
+  const R = kind === 'cima' ? 1.2 + 1.8 * hash(ci, cj, 93) : 0.9 + 1.4 * hash(ci, cj, 93);
+  const r = Math.hypot(x - px, z - pz);
+  if (r >= R) return null;
+  const pi = Math.round((px + MEIO) / CELL);
+  const pj = Math.round((pz + MEIO) / CELL);
+  if (pi < 0 || pj < 0 || pi >= N || pj >= N) return null;
+  // Só longe da parede, fora da chegada (portal) e das poças de lava.
+  if (fundo[pj * N + pi] < R + 2.5 || Math.hypot(px, pz) < 18) return null;
+  if (pocas.some((p) => Math.hypot(px - p.x, pz - p.z) < p.radius + R + 2)) return null;
+  const forma = 1 - r / R;
+  return { kind, forma, L: hash(ci, cj, 94) };
+}
+
+for (let j = 0; j < N; j++) {
+  const z = -MEIO + j * CELL;
+  for (let i = 0; i < N; i++) {
+    const x = -MEIO + i * CELL;
+    const k = j * N + i;
+    const dS = fundo[k];
     let h = -50;
     let f = 0;
-    let soma = 0;
-    let pesado = 0;
     let bio = 'x';
-    let hb = -Infinity;
-    for (const ft of fs) {
-      if (ft.h > h) h = ft.h;
-      if (ft.h > hb) {
-        hb = ft.h;
-        bio = ft.bioma;
-      }
-      if (ft.h > 0) {
-        const w = ft.h * ft.h;
-        soma += w * ft.chao;
-        pesado += w;
+    if (dS > -40) {
+      const E = Math.max(1, campoE[k]);
+      const t = limita(dS / E, 0, 1);
+      // Corte da galeria: o teto desce até o chão em curva baixa (não em cúpula com parede reta), e o chão sobe em
+      // rampa de cascalho junto da parede. Teto e chão com ondulação própria.
+      h = dS <= 0 ? 3 * dS : campoH[k] * Math.pow(t, 0.7) * (1 + 0.28 * fbm(x / 11, z / 11, 23));
+      f =
+        campoC[k] +
+        campoR[k] * (1 - t) * (1 - t) * (0.6 + 0.4 * ruido(x / 7, z / 7, 27)) +
+        0.22 * ruido(x / 3.2, z / 3.2, 29);
+      bio = String.fromCharCode(campoB[k]);
+      if (h > 0) {
+        const ci = Math.floor(x / PONTA);
+        const cj = Math.floor(z / PONTA);
+        for (let b = -1; b <= 1; b++)
+          for (let a = -1; a <= 1; a++) {
+            const pt = pontas(x, z, ci + a, cj + b);
+            if (!pt) continue;
+            if (pt.kind === 'cima') {
+              const dip = (0.35 + 0.4 * pt.L) * h * Math.pow(pt.forma, 1.6);
+              h = Math.max(h - dip, Math.min(h, 2.6));
+            } else {
+              const bump = (1 + 2.8 * pt.L) * Math.pow(pt.forma, 1.3);
+              f += bump;
+              h -= bump;
+            }
+          }
       }
     }
-    if (pesado > 0) f = soma / pesado;
-    else if (fs.length) f = fs.reduce((m, ft) => (ft.h > m.h ? ft : m), fs[0]).chao;
     // Colunas de rocha.
     for (const c of colunas) {
       const dp = Math.hypot(x - c.x, z - c.z) - c.r * (1 + 0.15 * ruido(x * 0.4, z * 0.4, 61));
@@ -521,8 +715,13 @@ const TIPOS = {
   ],
   l: [{ kind: 'amber_shard', size: 'grande', n: 2 }],
 };
-for (const s of saloes.slice(1)) {
-  for (const tipo of TIPOS[s.bioma]) {
+// As câmaras do fim dos becos guardam um coletável cada (o primeiro tipo do bioma).
+const ondeColetar = [
+  ...saloes.slice(1).map((s) => ({ s, tipos: TIPOS[s.bioma] })),
+  ...camaras.map((s) => ({ s, tipos: [{ ...TIPOS[s.bioma][0], n: 1 }] })),
+];
+for (const { s, tipos } of ondeColetar) {
+  for (const tipo of tipos) {
     for (let k = 0, tent = 0; k < tipo.n && tent < 200; tent++) {
       const ang = entre(0, Math.PI * 2);
       const d = entre(0.5, 0.92) * s.r;
@@ -548,7 +747,7 @@ for (let k = 0; k < N * N; k++)
     maxChao = Math.max(maxChao, chao[k]);
   }
 console.log(
-  `Semente ${SEMENTE}: ${saloes.length} salões, ${tuneis.length} túneis (${atalhos} atalhos), ${colunas.length} colunas`,
+  `Semente ${SEMENTE}: ${saloes.length} salões, ${tuneis.length} túneis (${atalhos} atalhos), ${becos.length} becos com câmara, ${colunas.length} colunas`,
 );
 for (const s of saloes)
   console.log(

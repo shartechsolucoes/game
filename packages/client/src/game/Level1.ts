@@ -24,6 +24,7 @@ import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
 import { createTunnelModules } from './Pieces.ts';
 import { updateStoneBridges } from './StoneBridge.ts';
+import { cliffColumn, cliffReach, cliffRockAt, cliffSpan } from './CliffRocks.ts';
 import { caveMaterial, caveVertexColor } from './CaveMaterial.ts';
 import {
   caveOffset,
@@ -476,6 +477,30 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
       if (c < Infinity) hi = Math.max(hi, c);
     }
   }
+  // Blocos de rocha nos paredões (CliffRocks.ts): mesmo valor na grade e no campo exato das bordas.
+  const cliffCols = new Map<string, ReturnType<typeof cliffColumn>>();
+  const cliffAt = (x: number, z: number) => {
+    if (cave) return null; // caverna: as paredes são o teto descendo até o chão, não paredão do relevo
+    const key = `${x},${z}`;
+    let col = cliffCols.get(key);
+    if (col === undefined) {
+      col = cliffColumn(layout, x, z);
+      cliffCols.set(key, col);
+    }
+    return col;
+  };
+  // Os blocos saem do chão da coluna (perto do paredão, alguns metros na vertical): a faixa de altura do pedaço
+  // precisa cobri-los, senão a emenda com o pedaço vizinho fica aberta.
+  for (let k = 0; k < nz; k++) {
+    for (let i = 0; i < nx; i++) {
+      const col = cliffAt(ox + i * VOXEL, oz + k * VOXEL);
+      if (!col) continue;
+      const g = ground[k * nx + i];
+      const span = cliffSpan(col);
+      lo = Math.min(lo, g - span.down);
+      hi = Math.max(hi, g + span.up);
+    }
+  }
   for (const s of near) {
     const b = shapeBounds(s);
     lo = Math.min(lo, b.minY);
@@ -502,8 +527,10 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
     const b = shapeBounds(s);
     return { s, R, lo: b.minY - VOXEL, hi: b.maxY + VOXEL };
   });
-  const field = (x: number, y: number, z: number, g: number, c = cave ? ceilingHeight(layout, x, z) : Infinity) => {
+  const field = (x: number, y: number, z: number, g: number, c = Infinity) => {
     let f = Math.max(g - y, y - c);
+    const col = cliffAt(x, z);
+    if (col && Math.abs(f) < cliffReach(col)) f = cliffRockAt(layout, col, x, y, z, f);
     for (let n = 0; n < reach.length; n++) {
       const { s, R, lo, hi } = reach[n];
       if (Math.abs(x - s.x) > R || Math.abs(z - s.z) > R || y < lo || y > hi) continue;
@@ -519,6 +546,19 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
       const row = (k * ny + j) * nx;
       if (ceil) for (let i = 0; i < nx; i++) F[row + i] = Math.max(ground[k * nx + i] - y, y - ceil[k * nx + i]);
       else for (let i = 0; i < nx; i++) F[row + i] = ground[k * nx + i] - y;
+    }
+  }
+  for (let k = 0; k < nz; k++) {
+    for (let i = 0; i < nx; i++) {
+      const x = ox + i * VOXEL;
+      const z = oz + k * VOXEL;
+      const col = cliffAt(x, z);
+      if (!col) continue;
+      const reachF = cliffReach(col);
+      for (let j = 0; j < ny; j++) {
+        const q = at(i, j, k);
+        if (Math.abs(F[q]) < reachF) F[q] = cliffRockAt(layout, col, x, minY + j * VOXEL, z, F[q]);
+      }
     }
   }
   // Na ordem das edições: cada uma age sobre o resultado das anteriores (igual a editSpans na física).
@@ -555,16 +595,26 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
       }
     }
   }
-  const grad = (x: number, y: number, z: number) => {
-    const e = 0.15;
-    const gy = topAt(x, z);
-    const fx = field(x + e, y, z, topAt(x + e, z)) - field(x - e, y, z, topAt(x - e, z));
-    const fy = field(x, y + e, z, gy) - field(x, y - e, z, gy);
-    const fz = field(x, y, z + e, topAt(x, z + e)) - field(x, y, z - e, topAt(x, z - e));
-    const l = Math.hypot(fx, fy, fz) || 1;
-    return [-fx / l, -fy / l, -fz / l];
+  // F num ponto da grade, também fora dela (uma volta a mais): pelo campo exato, com a altura do chão naquele ponto,
+  // que é o mesmo valor que o pedaço vizinho tem na grade dele.
+  const outside = new Map<number, number>();
+  const FA = (i: number, j: number, k: number) => {
+    if (i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz) return F[at(i, j, k)];
+    const key = ((k + 2) * (ny + 4) + (j + 2)) * (nx + 4) + (i + 2);
+    let f = outside.get(key);
+    if (f === undefined) {
+      const x = ox + i * VOXEL;
+      const z = oz + k * VOXEL;
+      f = field(x, minY + j * VOXEL, z, groundHeight(layout, x, z), cave ? ceilingHeight(layout, x, z) : Infinity);
+      outside.set(key, f);
+    }
+    return f;
   };
-  /** Normal no ponto (i+fx, j+fy, k+fz) da grade: gradiente de F nos 8 cantos da célula, misturado pela posição. */
+  /**
+   * Normal no ponto (i+fx, j+fy, k+fz) da grade: gradiente de F nos 8 cantos da célula, misturado pela posição. Na
+   * borda do pedaço lê a volta de fora (FA): o vizinho calcula o mesmo vértice com os mesmos números, e as normais
+   * batem na emenda (antes a borda usava o campo exato, que não bate com a grade nas quinas dos blocos de rocha).
+   */
   const gridNormal = (i: number, j: number, k: number, fx: number, fy: number, fz: number) => {
     let gx = 0;
     let gy = 0;
@@ -576,15 +626,9 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
       const ci = i + c[0];
       const cj = j + c[1];
       const ck = k + c[2];
-      const i0 = Math.max(0, ci - 1);
-      const i1 = Math.min(nx - 1, ci + 1);
-      const j0 = Math.max(0, cj - 1);
-      const j1 = Math.min(ny - 1, cj + 1);
-      const k0 = Math.max(0, ck - 1);
-      const k1 = Math.min(nz - 1, ck + 1);
-      gx += (w * (F[at(i1, cj, ck)] - F[at(i0, cj, ck)])) / (i1 - i0);
-      gy += (w * (F[at(ci, j1, ck)] - F[at(ci, j0, ck)])) / (j1 - j0);
-      gz += (w * (F[at(ci, cj, k1)] - F[at(ci, cj, k0)])) / (k1 - k0);
+      gx += (w * (FA(ci + 1, cj, ck) - FA(ci - 1, cj, ck))) / 2;
+      gy += (w * (FA(ci, cj + 1, ck) - FA(ci, cj - 1, ck))) / 2;
+      gz += (w * (FA(ci, cj, ck + 1) - FA(ci, cj, ck - 1))) / 2;
     }
     const l = Math.hypot(gx, gy, gz) || 1;
     return [-gx / l, -gy / l, -gz / l];
@@ -626,11 +670,8 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
         const x = ox + (i + sx / n) * VOXEL;
         const y = minY + (j + sy / n) * VOXEL;
         const z = oz + (k + sz / n) * VOXEL;
-        // Normal pela grade já calculada (barato). Na borda do pedaço, pelo campo exato: o pedaço vizinho calcula o
-        // mesmo vértice, e as duas normais precisam bater na emenda. Antes era sempre pelo campo, que passa por todas
-        // as pinceladas do pedaço 6 vezes por vértice (~0,5 s por pedaço no meio de uma caverna muito cavada).
-        const border = i === 0 || k === 0 || i >= nx - 2 || k >= nz - 2;
-        const nrm = border ? grad(x, y, z) : gridNormal(i, j, k, sx / n, sy / n, sz / n);
+        // Normal pela grade já calculada (barato; na borda lê a volta de fora, igual ao pedaço vizinho).
+        const nrm = gridNormal(i, j, k, sx / n, sy / n, sz / n);
         cellVert[cidx(i, j, k)] = positions.length / 3;
         positions.push(x, y, z);
         normals.push(nrm[0], nrm[1], nrm[2]);
@@ -822,8 +863,12 @@ const FAR_STEP = 4;
 const FAR_TILE = 24;
 /** A malha de longe fica este tanto (m) abaixo do chão: perto da câmera os voxels ficam por cima dela. */
 const FAR_SINK = 0.8;
-/** Raio (m) da erosão das pinceladas na malha de longe: o espaçamento dos vértices (ver farHeight). */
-const FAR_ERODE = 3;
+/**
+ * Raio (m) do menor chão em volta de cada vértice da malha de longe: o meio espaçamento dos vértices mais o quanto as
+ * lajes de CliffRocks entram no relevo. Depois cada vértice fica na média dos 3 × 3 vizinhos. Amostrar o paredão a
+ * cada 3 m sem isso dava dentes (a beira do paredão em serra, de longe) e triângulos na frente dos voxels.
+ */
+const FAR_CLIFF_ERODE = 5;
 /** Blocos da malha de longe, com a caixa (x, z) e a assinatura (alturas e pinceladas) com que foram montados. */
 const farTiles = new Map<string, { mesh: Mesh | null; x0: number; z0: number; x1: number; z1: number; sig: string }>();
 
@@ -854,10 +899,10 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
         }
       }
       // Pinceladas que tocam o bloco (com a folga da erosão): entram na assinatura e na altura.
-      const bx0 = minX + i0 * FAR_STEP * cell - FAR_ERODE;
-      const bx1 = minX + i1 * FAR_STEP * cell + FAR_ERODE;
-      const bz0 = minZ + j0 * FAR_STEP * cell - FAR_ERODE;
-      const bz1 = minZ + j1 * FAR_STEP * cell + FAR_ERODE;
+      const bx0 = minX + i0 * FAR_STEP * cell - FAR_CLIFF_ERODE - FAR_STEP * cell;
+      const bx1 = minX + i1 * FAR_STEP * cell + FAR_CLIFF_ERODE + FAR_STEP * cell;
+      const bz0 = minZ + j0 * FAR_STEP * cell - FAR_CLIFF_ERODE - FAR_STEP * cell;
+      const bz1 = minZ + j1 * FAR_STEP * cell + FAR_CLIFF_ERODE + FAR_STEP * cell;
       const touch = shapes.filter(
         (s) =>
           s.x + s.radius * DIG_EXTENT >= bx0 &&
@@ -873,11 +918,24 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
       const w = i1 - i0 + 1;
       const positions: number[] = [];
       const indices: number[] = [];
+      // Menor chão em volta de cada vértice (com uma volta a mais), depois a média dos 3 × 3.
+      const mw = w + 2;
+      const low = new Float32Array(mw * (j1 - j0 + 3));
+      for (let j = j0 - 1; j <= j1 + 1; j++) {
+        for (let i = i0 - 1; i <= i1 + 1; i++) {
+          low[(j - j0 + 1) * mw + (i - i0 + 1)] = farHeight(
+            layout,
+            touch,
+            minX + i * FAR_STEP * cell,
+            minZ + j * FAR_STEP * cell,
+          );
+        }
+      }
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
-          const x = minX + i * FAR_STEP * cell;
-          const z = minZ + j * FAR_STEP * cell;
-          positions.push(x, farHeight(layout, touch, x, z) - FAR_SINK, z);
+          let s = 0;
+          for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) s += low[(j - j0 + b) * mw + (i - i0 + a)];
+          positions.push(minX + i * FAR_STEP * cell, s / 9 - FAR_SINK, minZ + j * FAR_STEP * cell);
         }
       }
       for (let j = 0; j < j1 - j0; j++) {
@@ -916,20 +974,21 @@ function createFarTerrain(scene: Scene, layout: LevelLayout): void {
 }
 
 /**
- * Altura da malha de longe em (x, z): o topo da rocha com as pinceladas (rochas criadas, ilhas, cortes), para elas
- * aparecerem de longe em vez de surgirem ao chegar perto. É o menor topo num raio de FAR_ERODE: entre dois
- * vértices (3 m) a malha nunca sobe acima do chão de um corte, então não fura o terreno de voxels perto da câmera.
+ * Altura da malha de longe em (x, z) antes da média: o menor topo da rocha (com as pinceladas: rochas criadas, ilhas,
+ * cortes) num raio de FAR_CLIFF_ERODE. Assim a malha nunca sobe acima do chão de um corte nem fica na frente de um
+ * paredão, e não fura o terreno de voxels perto da câmera.
  */
 function farHeight(layout: LevelLayout, touch: EditShape[], x: number, z: number): number {
-  if (!touch.length) return groundHeight(layout, x, z);
   const top = (px: number, pz: number) => {
     const g = groundHeight(layout, px, pz);
+    if (!touch.length) return g;
     const spans = editSpans(touch, px, pz, g);
     return spans.length ? spans[spans.length - 1].hi : g;
   };
-  let h = Infinity;
-  for (let a = -1; a <= 1; a++)
-    for (let b = -1; b <= 1; b++) h = Math.min(h, top(x + a * FAR_ERODE, z + b * FAR_ERODE));
+  let h = top(x, z);
+  const step = FAR_CLIFF_ERODE / 3;
+  for (let a = -3; a <= 3; a++)
+    for (let b = -3; b <= 3; b++) if ((a || b) && a * a + b * b <= 10) h = Math.min(h, top(x + a * step, z + b * step));
   return h;
 }
 

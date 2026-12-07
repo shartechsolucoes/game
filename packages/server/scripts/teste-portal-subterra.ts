@@ -6,6 +6,7 @@
 import {
   applyInput,
   buildLayout,
+  CAVE_ACCESS_TRAIL,
   groundHeight,
   pointSolid,
   portalClearance,
@@ -94,6 +95,28 @@ if (down) {
   const back = arrive(l1, down, 'Camada 1 (volta da Subterra)');
   check('Camada 1: o portal cabe na sala', portalClearance(l1, down.x, down.z, down.y) > 4.6, 'modelo de 4,5 m');
   walk(l1, back, [{ x: cave.x + ux, z: cave.z + uz }], 1, 'Camada 1: sai da sala pela rampa até a boca');
+
+  // Caminho do vale até a boca (caveAccessDug): de vários pontos do campo ao pé do morro, segue a trilha morro acima
+  // (pontos de layout.trails) e chega à boca; depois desce da boca até o campo.
+  const trail = (l1.trails ?? []).filter((p) => p.kind === CAVE_ACCESS_TRAIL);
+  check('Camada 1 tem a trilha do caminho da caverna', trail.length > 10, `${trail.length} pontos`);
+  const upway = [...trail].reverse().filter((_, i) => i % 2 === 0);
+  for (const [vx, vz] of [
+    [2, -72],
+    [15, -55],
+    [-10, -62],
+    [25, -45],
+    [30, -30],
+    [-12, -70],
+  ]) {
+    const x = cave.x + vx;
+    const z = cave.z + vz;
+    const v: MoveState = { x, y: groundHeight(l1, x, z), z, vy: 0, grounded: true, yaw: 0, pitch: 0 };
+    walk(l1, v, [...upway, { x: cave.x, z: cave.z }], 1, `Camada 1: sobe do vale (${vx}, ${vz}) até a boca`);
+  }
+  const top: MoveState = { x: cave.x - ux * 0.5, y: 0, z: cave.z - uz * 0.5, vy: 0, grounded: true, yaw: 0, pitch: 0 };
+  top.y = groundHeight(l1, top.x, top.z);
+  walk(l1, top, [...upway].reverse(), 1, 'Camada 1: desce da boca até o vale');
 }
 
 // Subterra: nascimento → portal de volta.

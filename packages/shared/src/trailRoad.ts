@@ -10,6 +10,9 @@ import { ROAD_MAX_V, solidSpans } from './terrain.ts';
 export interface TrailRoadOptions {
   halfWidth: number;
   maxSlope: number;
+  /** A pista termina no chão do último ponto também (desce por igual entre as pontas, em vez de seguir o morro e
+   * ficar alta no fim). Para obras fixas como o acesso da caverna; o editor não usa. */
+  anchorEnd?: boolean;
 }
 
 /** Subida máxima padrão da estrada (m por m, ~24°): bem abaixo do que o jogador consegue subir. */
@@ -90,6 +93,15 @@ export function trailRoadProfile(
   for (let i = 1; i < road.length; i++) {
     const ds = pts[i].s - pts[i - 1].s;
     road[i] = Math.min(road[i - 1] + m * ds, Math.max(road[i - 1] - m * ds, road[i]));
+  }
+  if (opts.anchorEnd) {
+    // Mesma conta de trás para frente, a partir do chão do último ponto: cada par vizinho continua no limite.
+    const n = road.length - 1;
+    road[n] = ground[n];
+    for (let i = n - 1; i >= 0; i--) {
+      const ds = pts[i + 1].s - pts[i].s;
+      road[i] = Math.min(road[i + 1] + m * ds, Math.max(road[i + 1] - m * ds, road[i]));
+    }
   }
   // Arredonda as quebras (onde a pista passa de subir no limite para seguir o morro): cada pincelada é um plano, e
   // planos vizinhos com inclinações diferentes deixavam degraus de ~30 cm. A média não passa do limite de subida.

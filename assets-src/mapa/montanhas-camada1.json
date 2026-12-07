@@ -1,0 +1,10 @@
+{
+  "_": "Montanhas da Camada 1 com o jeito dos modelos Meshy do usuário (scripts/montanhas-referencia-camada1.mjs): cada montanha grande do mapa fica no lugar e no tamanho dela e ganha a forma e a cor do modelo do bioma dela (letras de layer1-biomes.json: c campos, f floresta, d deserto, n neve, v vulcão). Um modelo por bioma (com vários, as rochas ficavam diferentes demais). Os modelos ficam em assets-src/mapa/montanhas/ (scripts/referencia-montanha.mjs).",
+  "biomas": {
+    "n": ["gelo-montanha"],
+    "v": ["vulcao-coroa"],
+    "d": ["areia-portal"],
+    "c": ["verde-fantasia"],
+    "f": ["verde-fantasia"]
+  }
+}

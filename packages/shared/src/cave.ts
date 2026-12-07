@@ -2,7 +2,8 @@
 // próprios, ver tunnelAt em terrain.ts). A rampa é esculpida no mapa de alturas, então a física e o visual
 // seguem o mesmo chão. Tudo sai do mapa de alturas do GLB e de constantes, igual no servidor e no cliente.
 import { TUNNEL_LENGTH } from './constants.ts';
-import type { DugEdit, TunnelModule } from './level.ts';
+import type { DugEdit, LevelLayout, TrailPoint, TunnelModule } from './level.ts';
+import { trailRoadStrokes } from './trailRoad.ts';
 
 /** Boca da caverna, em metros a partir do nascimento (escolhida no mapa: a boca escura da textura). */
 export const CAVE_MOUTH = { x: 372, z: -199.5 }; // 1,5x a posição antiga (248, -133): o mapa cresceu 1,5x
@@ -58,6 +59,66 @@ export function caveRoomDug(cave: CaveLayout): DugEdit[] {
     radius: ROOM_CUT_RADIUS,
   }));
   return [...ramp, ...room];
+}
+
+/**
+ * Caminho do vale até a boca da caverna, em metros a partir da boca (x para leste, z para o norte). A boca fica numa
+ * encosta virada para leste, íngreme demais para subir direto do vale: o caminho sai da boca, desce rente à encosta
+ * para o sul (as curvas de nível correm de norte a sul) e termina no campo plano ao pé do morro.
+ */
+const ACCESS_ROUTE: [number, number][] = [
+  [0, 0],
+  [1.5, -3.7],
+  [2.5, -12],
+  [3, -25],
+  [3, -40],
+  [3, -50],
+  [4, -58],
+  [5, -66],
+];
+/** Meia largura (m) e subida máxima (m por m) do caminho da caverna. */
+const ACCESS_HALF_WIDTH = 1.6;
+const ACCESS_SLOPE = 0.5;
+
+let accessCache: DugEdit[] | undefined;
+
+/**
+ * Caminho de acesso à caverna: as mesmas pinceladas da estrada do editor (trailRoadStrokes), presas ao chão nas duas
+ * pontas. `level` é a Camada 1 sem as edições do editor (o caminho não muda quando alguém edita perto). Calculado uma
+ * vez: o relevo ali (30–60 m) não depende da conta da água, então servidor e cliente chegam às mesmas pinceladas.
+ */
+export function caveAccessDug(level: LevelLayout, cave: CaveLayout): DugEdit[] {
+  accessCache ??= trailRoadStrokes(
+    level,
+    ACCESS_ROUTE.map(([x, z]) => ({ x: cave.x + x, z: cave.z + z })),
+    { halfWidth: ACCESS_HALF_WIDTH, maxSlope: ACCESS_SLOPE, anchorEnd: true },
+  );
+  return accessCache;
+}
+
+/** Id da trilha de terra desenhada sobre o caminho da caverna (layout.trails). */
+export const CAVE_ACCESS_TRAIL = 'caverna-acesso';
+/** Distância (m) entre os pontos da trilha desenhada. */
+const ACCESS_TRAIL_STEP = 1.5;
+
+/** Pontos da trilha de terra que marca o caminho da caverna (só visual; a física é caveAccessDug). */
+export function caveAccessTrail(cave: CaveLayout): TrailPoint[] {
+  const out: TrailPoint[] = [];
+  for (let i = 1; i < ACCESS_ROUTE.length; i++) {
+    const [ax, az] = ACCESS_ROUTE[i - 1];
+    const [bx, bz] = ACCESS_ROUTE[i];
+    const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / ACCESS_TRAIL_STEP));
+    for (let k = i === 1 ? 0 : 1; k <= n; k++) {
+      const t = k / n;
+      out.push({
+        x: cave.x + ax + (bx - ax) * t,
+        z: cave.z + az + (bz - az) * t,
+        radius: ACCESS_HALF_WIDTH * 0.8,
+        kind: CAVE_ACCESS_TRAIL,
+      });
+    }
+  }
+  return out;
 }
 
 /**

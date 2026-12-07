@@ -10,6 +10,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
 import {
+  CAVE_ACCESS_TRAIL,
   caveOffset,
   propColliders,
   springCaveColliders,
@@ -355,7 +356,9 @@ export class Editor {
     for (const m of level.mushrooms) this.addExisting('mushroom', m.x, m.z, { scale: m.scale, y: m.y, yaw: m.yaw });
     for (const g of level.grass ?? []) this.addExisting('grass', g.x, g.z, { scale: g.scale });
     for (const q of level.paths ?? []) this.addExisting('path', q.x, q.z, { scale: q.scale, yaw: q.yaw });
-    for (const t of level.trails ?? []) this.addExisting('trail', t.x, t.z, { radius: t.radius, kind: t.kind });
+    // A trilha do caminho da caverna é do mapa (cave.ts), não do editor: não vira item editável.
+    for (const t of level.trails ?? [])
+      if (t.kind !== CAVE_ACCESS_TRAIL) this.addExisting('trail', t.x, t.z, { radius: t.radius, kind: t.kind });
     for (const t of level.terrain ?? [])
       this.addExisting(t.delta >= 0 ? 'raise' : 'lower', t.x, t.z, { radius: t.radius, delta: t.delta });
     for (const p of level.surfacePaint ?? []) {
@@ -1699,7 +1702,10 @@ export class Editor {
       radius: i.radius ?? 1.4,
       height: i.height ?? LAYER1_CEILING,
     }));
-    this.level.trails = of('trail').map((i) => ({ x: i.x, z: i.z, radius: i.radius ?? TRAIL_HALF_WIDTH, kind: i.kind ?? '' }));
+    this.level.trails = [
+      ...of('trail').map((i) => ({ x: i.x, z: i.z, radius: i.radius ?? TRAIL_HALF_WIDTH, kind: i.kind ?? '' })),
+      ...(this.level.trails ?? []).filter((t) => t.kind === CAVE_ACCESS_TRAIL),
+    ];
     refreshTrails(this.scene, this.level);
     this.level.terrain = [...of('raise'), ...of('lower')].map((i) => ({
       x: i.x,

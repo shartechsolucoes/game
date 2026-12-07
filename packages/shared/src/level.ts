@@ -16,7 +16,7 @@ import {
 } from './constants.ts';
 import { isPickupKind, isPickupSize } from './pickups.ts';
 import { SUBTERRA, SUBTERRA_LAYER, subterraTerrain } from './subterra.ts';
-import { buildCave, cavePortalSpot, caveRoomDug, type CaveLayout } from './cave.ts';
+import { buildCave, caveAccessDug, caveAccessTrail, cavePortalSpot, caveRoomDug, type CaveLayout } from './cave.ts';
 import { propColliders, springCaveColliders, springCaves, type SpringCave } from './props.ts';
 import {
   DIG_EXTENT,
@@ -1023,7 +1023,7 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   const portals: Portal[] = PORTAL_LAYERS.includes(SUBTERRA_LAYER)
     ? [{ ...cavePortalSpot(base.cave), radius: PORTAL_RADIUS, targetLayer: SUBTERRA_LAYER }]
     : [];
-  return {
+  const layout: LevelLayout = {
     radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
     openCells,
     rocks: (custom.rocks ?? []).map((r) => ({
@@ -1066,6 +1066,12 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
     sculpt: custom.sculpt ?? [],
     dug: custom.dug ?? [],
   };
+  // Caminho do vale até a boca (cortes fixos), medido no relevo sem as edições do editor. Entra antes da rampa e
+  // da sala: na boca as pinceladas da rampa da caverna valem por cima das do caminho.
+  layout.fixedDug = [...caveAccessDug({ ...layout, dug: [] }, base.cave), ...layout.fixedDug!];
+  // A trilha de terra desenhada por cima dele (as do editor continuam em custom.trails).
+  layout.trails = [...(layout.trails ?? []), ...caveAccessTrail(base.cave)];
+  return layout;
 }
 
 let subterraOpenCells: RectCellSet | undefined;

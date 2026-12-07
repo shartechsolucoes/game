@@ -635,11 +635,19 @@ function blockKey(bx: number, by: number, bz: number): string {
 const digCache = new WeakMap<object, { blocks: Set<string>; columns: Set<string> }>();
 
 /** Índice dos blocos cavados do nível (cacheado pela lista do layout). */
+const noBlockLists = new WeakSet<object>();
+
 function digIndex(level: LevelLayout): { blocks: Set<string>; columns: Set<string> } | undefined {
   const list = level.dug;
   if (!list || !list.length) return undefined;
   let idx = digCache.get(list);
-  if (!idx && list.every((d) => d.radius)) return undefined;
+  // Lista só de pinceladas (o comum): guardada como "sem blocos". Sem isso cada consulta da física percorria a lista
+  // inteira (milhares de edições na Camada 1).
+  if (noBlockLists.has(list)) return undefined;
+  if (!idx && list.every((d) => d.radius)) {
+    noBlockLists.add(list);
+    return undefined;
+  }
   if (!idx) {
     idx = { blocks: new Set(), columns: new Set() };
     for (const d of list) {
@@ -881,18 +889,54 @@ export const ROAD_MAX_V = 14;
 /** Nome antigo: as operações de volume do nível (cortes e as demais). */
 export const digSpheres = editShapes;
 
-const shapeCache = new WeakMap<object, EditShape[]>();
-function shapesOf(level: LevelLayout): EditShape[] {
+/** Lado (m) dos ladrilhos do índice das pinceladas: cada consulta de coluna só percorre as do seu ladrilho. */
+const SHAPE_TILE = 8;
+interface ShapeIndex {
+  all: EditShape[];
+  tiles: Map<number, EditShape[]>;
+}
+const NO_SHAPES: ShapeIndex = { all: [], tiles: new Map() };
+const shapeCache = new WeakMap<object, ShapeIndex>();
+const tileKey = (tx: number, tz: number) => tx * 65536 + tz;
+
+function shapeIndex(level: LevelLayout): ShapeIndex {
   // Guardadas pela lista de edições (o editor e o servidor trocam a lista inteira a cada edição); sem edições, pela
   // dos cortes fixos.
   const list = level.dug?.length ? level.dug : level.fixedDug;
-  if (!list || !list.length) return [];
-  let sp = shapeCache.get(list);
-  if (!sp) {
-    sp = editShapes(level);
-    shapeCache.set(list, sp);
+  if (!list || !list.length) return NO_SHAPES;
+  let idx = shapeCache.get(list);
+  if (!idx) {
+    const all = editShapes(level);
+    const tiles = new Map<number, EditShape[]>();
+    // Cada pincelada entra nos ladrilhos que a caixa dela (raio × DIG_EXTENT) toca, na ordem original.
+    for (const s of all) {
+      const R = s.radius * DIG_EXTENT;
+      for (let tx = Math.floor((s.x - R) / SHAPE_TILE); tx <= Math.floor((s.x + R) / SHAPE_TILE); tx++)
+        for (let tz = Math.floor((s.z - R) / SHAPE_TILE); tz <= Math.floor((s.z + R) / SHAPE_TILE); tz++) {
+          const k = tileKey(tx, tz);
+          const t = tiles.get(k);
+          if (t) t.push(s);
+          else tiles.set(k, [s]);
+        }
+    }
+    idx = { all, tiles };
+    shapeCache.set(list, idx);
   }
-  return sp;
+  return idx;
+}
+
+function shapesOf(level: LevelLayout): EditShape[] {
+  return shapeIndex(level).all;
+}
+
+/**
+ * Pinceladas que podem alcançar a coluna (x,z), na ordem em que se aplicam. As outras não mudam nada ali (shapeHalf
+ * é 0 fora da caixa), então editSpans e editField dão o mesmo resultado com a lista curta.
+ */
+function shapesAt(level: LevelLayout, x: number, z: number): EditShape[] {
+  const idx = shapeIndex(level);
+  if (!idx.all.length) return idx.all;
+  return idx.tiles.get(tileKey(Math.floor(x / SHAPE_TILE), Math.floor(z / SHAPE_TILE))) ?? NO_SHAPES.all;
 }
 
 /** Raio do volume na direção de (x,z): contorno irregular de rocha, fixo (mesmo ruído no servidor e no cliente). */
@@ -1109,7 +1153,7 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
   const g = groundHeight(level, x, z);
   // Com teto (camada subterrânea), também é rocha acima da base dele.
   let f = Math.max(g - y, y - ceilingHeight(level, x, z));
-  const shapes = shapesOf(level);
+  const shapes = shapesAt(level, x, z);
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
     const R = s.radius * DIG_EXTENT + 1;
@@ -1125,19 +1169,19 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
  */
 function touchesColumn(level: LevelLayout, x: number, z: number): boolean {
   if (ceilingHeight(level, x, z) < Infinity) return true;
-  for (const s of shapesOf(level)) if (shapeHalf(s, x, z) > 0) return true;
+  for (const s of shapesAt(level, x, z)) if (shapeHalf(s, x, z) > 0) return true;
   return false;
 }
 
 /** Faixas de rocha [lo, hi] da coluna (x,z), em ordem de altura: o relevo com as edições de volume. */
 export function solidSpans(level: LevelLayout, x: number, z: number): Span[] {
-  return editSpans(shapesOf(level), x, z, groundHeight(level, x, z), ceilingHeight(level, x, z));
+  return editSpans(shapesAt(level, x, z), x, z, groundHeight(level, x, z), ceilingHeight(level, x, z));
 }
 
 /** Vãos verticais [lo, hi] que os cortes abrem na coluna (x,z). */
 export function sphereSpans(level: LevelLayout, x: number, z: number): { lo: number; hi: number }[] {
   const out: { lo: number; hi: number }[] = [];
-  for (const s of shapesOf(level)) {
+  for (const s of shapesAt(level, x, z)) {
     if (s.op !== 'cut') continue;
     const span = digSpan(s, x, z);
     if (span) out.push(span);
