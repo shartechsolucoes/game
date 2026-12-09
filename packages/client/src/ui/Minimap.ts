@@ -1,6 +1,13 @@
 import type { LevelLayout } from '@ambar/shared';
 import { layerLandmarks, layerMapInputs, renderLayerMap, type Landmark, type LayerMap } from './LayerMap.ts';
 
+/** Destino da missão no mapa (ponto do mundo e nome). */
+export interface QuestTarget {
+  x: number;
+  z: number;
+  label: string;
+}
+
 export interface MinimapPlayer {
   id: string;
   x: number;
@@ -38,6 +45,12 @@ export class Minimap {
   }
 
   private map: LayerMap | null = null;
+  /** Destino da missão ativa nesta camada (o próximo lugar que falta, ou o portal que leva até ele). */
+  private questTarget: QuestTarget | null = null;
+
+  setQuestTarget(t: QuestTarget | null) {
+    this.questTarget = t;
+  }
   private mapInputs: unknown[] = [];
   private landmarks: Landmark[] = [];
 
@@ -115,6 +128,14 @@ export class Minimap {
       const pos = project(mark.x, mark.z);
       ctx.globalAlpha = pos.edge ? 0.75 : 1;
       drawLandmark(ctx, mark, pos.x, pos.y, 4.5 * k, 1.5 * k);
+      ctx.globalAlpha = 1;
+    }
+
+    // Destino da missão: losango verde pulsando; fora do alcance fica preso na borda, apontando o rumo.
+    if (this.questTarget) {
+      const pos = project(this.questTarget.x, this.questTarget.z);
+      ctx.globalAlpha = pos.edge ? 0.85 : 1;
+      drawQuestMark(ctx, pos.x, pos.y, 6 * k, 1.5 * k);
       ctx.globalAlpha = 1;
     }
 
@@ -204,6 +225,38 @@ export class Minimap {
     ctx.drawImage(base, panX + cw * (1 - zoom), panY + ch * (1 - zoom), canvas.width * zoom, canvas.height * zoom);
     const px = (x: number) => ox + x * scale;
     const pz = (z: number) => oz - z * scale;
+    const t = this.questTarget;
+    if (t) {
+      const tx = cw + (px(t.x) - cw) * zoom + panX;
+      const ty = ch + (pz(t.z + map.lift(t.x, t.z)) - ch) * zoom + panY;
+      // Linha tracejada do jogador ao destino: o rumo em linha reta (os túneis podem dar volta).
+      const self = players.find((p) => p.isSelf);
+      if (self) {
+        ctx.save();
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(143, 224, 176, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(
+          cw + (px(self.x) - cw) * zoom + panX,
+          ch + (pz(self.z + map.lift(self.x, self.z)) - ch) * zoom + panY,
+        );
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawQuestMark(ctx, tx, ty, 9, 2);
+      ctx.save();
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+      ctx.fillStyle = '#8fe0b0';
+      ctx.strokeText(t.label, tx, ty - 13);
+      ctx.fillText(t.label, tx, ty - 13);
+      ctx.restore();
+    }
     for (const p of players) {
       const hue = p.isSelf ? '#ffe7a3' : `hsl(${hashHue(p.id)}, 70%, 65%)`;
       ctx.save();
@@ -352,6 +405,27 @@ function edgeColor(source: HTMLCanvasElement): string | null {
   } catch {
     return null;
   }
+}
+
+/** Losango verde da missão, com um anel que pulsa para chamar a atenção. */
+function drawQuestMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, line: number) {
+  const pulse = (performance.now() / 1200) % 1;
+  ctx.save();
+  ctx.strokeStyle = `rgba(143, 224, 176, ${0.8 * (1 - pulse)})`;
+  ctx.lineWidth = line;
+  ctx.beginPath();
+  ctx.arc(x, y, r * (1 + pulse * 1.4), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.translate(x, y);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = '#8fe0b0';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowColor = '#8fe0b0';
+  ctx.shadowBlur = r;
+  ctx.fillRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
+  ctx.shadowBlur = 0;
+  ctx.strokeRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
+  ctx.restore();
 }
 
 function drawLandmark(ctx: CanvasRenderingContext2D, mark: Landmark, x: number, y: number, r: number, line: number) {

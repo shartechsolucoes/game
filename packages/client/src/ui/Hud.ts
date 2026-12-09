@@ -123,10 +123,13 @@ export class Hud {
   }
 
   updateMinimap(players: MinimapPlayer[]) {
-    this.minimap.draw(players);
     const self = players.find((p) => p.isSelf);
+    // Destino da missão: o mesmo na bússola, no radar e no mapa inteiro (tecla M).
+    const target = self ? this.questTarget(self.x, self.z) : null;
+    this.minimap.setQuestTarget(target);
+    this.minimap.draw(players);
     if (self) {
-      this.compass.setQuestTarget(this.questTarget(self.x, self.z));
+      this.compass.setQuestTarget(target);
       this.compass.update(self.yaw, self.x, self.z);
     }
     if (!this.worldMap.hidden) this.minimap.drawFull($('worldmap-canvas') as HTMLCanvasElement, players);
