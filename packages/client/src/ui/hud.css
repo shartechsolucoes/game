@@ -1469,6 +1469,59 @@ body {
   color: #8fe0b0;
 }
 
+/* Aviso de missão: nova (violeta) ou concluída (verde), abaixo da bússola */
+.quest-toast {
+  position: absolute;
+  left: 50%;
+  top: 92px;
+  translate: -50% 0;
+  min-width: 260px;
+  max-width: 440px;
+  padding: 10px 22px 12px;
+  text-align: center;
+  pointer-events: none;
+  animation: quest-toast-in 0.35s ease-out;
+}
+.quest-toast[hidden] {
+  display: none;
+}
+.quest-toast-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--v-muted);
+}
+.quest-toast-title {
+  margin: 2px 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--v-text);
+  text-shadow: 0 0 10px var(--v-glow);
+}
+.quest-toast-detail {
+  font-size: 13px;
+  color: var(--v-text);
+}
+.quest-toast.done .quest-toast-title {
+  color: #8fe0b0;
+  text-shadow: 0 0 10px #4fbf86;
+}
+@keyframes quest-toast-in {
+  from {
+    opacity: 0;
+    translate: -50% -10px;
+  }
+  to {
+    opacity: 1;
+    translate: -50% 0;
+  }
+}
+.compass-mark.quest i {
+  background: #8fe0b0;
+  box-shadow: 0 0 8px #8fe0b0;
+}
+
 /* Barra de ferramentas (4 a 8): quadradinhos com ícone de traço e o número no canto */
 .toolbar {
   display: flex;

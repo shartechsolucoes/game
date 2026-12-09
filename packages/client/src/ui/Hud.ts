@@ -1,4 +1,15 @@
-import type { ClassDef, LevelLayout, QuestState, SpellDef, XpState } from '@ambar/shared';
+import {
+  QUESTS,
+  questMarkLabel,
+  questMarkObjective,
+  questMarker,
+  questProgressOf,
+  type ClassDef,
+  type LevelLayout,
+  type QuestState,
+  type SpellDef,
+  type XpState,
+} from '@ambar/shared';
 import { Compass } from './Compass.ts';
 import { DayClock } from './DayClock.ts';
 import { Minimap, type MinimapPlayer } from './Minimap.ts';
@@ -28,6 +39,12 @@ export class Hud {
   private pepitas = $('pepitas');
   private killfeed = $('killfeed');
   private questDone = false;
+  private quest: QuestState | null = null;
+  private questProgress: Record<string, number> = {};
+  private questToast = $('quest-toast');
+  private questToastTimer: ReturnType<typeof setTimeout> | undefined;
+  private layout: LevelLayout;
+  private layerId: number;
   private partyPanel = $('party-panel');
   private partyInvite = $('party-invite');
   private partyKey = '';
@@ -52,6 +69,8 @@ export class Hud {
   onMapPick: ((x: number, z: number) => void) | null = null;
 
   constructor(level: LevelLayout, layerId: number) {
+    this.layout = level;
+    this.layerId = layerId;
     this.minimap = new Minimap($('minimap'), level, layerId);
     new DayClock($('day-clock'));
     this.compass = new Compass($('compass'), level);
@@ -106,7 +125,10 @@ export class Hud {
   updateMinimap(players: MinimapPlayer[]) {
     this.minimap.draw(players);
     const self = players.find((p) => p.isSelf);
-    if (self) this.compass.update(self.yaw, self.x, self.z);
+    if (self) {
+      this.compass.setQuestTarget(this.questTarget(self.x, self.z));
+      this.compass.update(self.yaw, self.x, self.z);
+    }
     if (!this.worldMap.hidden) this.minimap.drawFull($('worldmap-canvas') as HTMLCanvasElement, players);
   }
 
@@ -214,8 +236,51 @@ export class Hud {
     tick();
   }
 
+  /** Próximo lugar da missão ativa nesta camada (ou o portal que leva até ele), para a bússola. */
+  private questTarget(x: number, z: number) {
+    const def = this.quest && !this.quest.done ? QUESTS[this.quest.id] : undefined;
+    if (!def) return null;
+    return questMarker(def, this.questProgress, this.layerId, x, z, (target) =>
+      this.layout.portals.find((p) => p.targetLayer === target),
+    );
+  }
+
+  /** Faixa no meio do alto da tela: missão nova ou concluída. */
+  private showQuestToast(tag: string, title: string, detail: string, done: boolean) {
+    this.questToast.replaceChildren();
+    const t = document.createElement('div');
+    t.className = 'quest-toast-tag';
+    t.textContent = tag;
+    const h = document.createElement('div');
+    h.className = 'quest-toast-title';
+    h.textContent = title;
+    const d = document.createElement('div');
+    d.className = 'quest-toast-detail';
+    d.textContent = detail;
+    this.questToast.append(t, h, d);
+    this.questToast.classList.toggle('done', done);
+    this.questToast.hidden = false;
+    clearTimeout(this.questToastTimer);
+    this.questToastTimer = setTimeout(() => (this.questToast.hidden = true), 4500);
+  }
+
   /** Painel da missão: objetivos com progresso; ao concluir mostra a recompensa e avisa no mural. */
   setQuest(q: QuestState) {
+    const prev = this.quest;
+    this.quest = q;
+    const def = QUESTS[q.id];
+    this.questProgress = def ? questProgressOf(def, q) : {};
+    // Missão nova ao concluir a anterior; ao entrar (ou ao passar por um portal, que recarrega a página), a atual.
+    if (!q.done && (!prev || prev.id !== q.id)) {
+      this.showQuestToast(prev ? 'Nova missão' : 'Missão atual', q.title, q.description, false);
+    }
+    if (def && q.justMarked && !q.done) {
+      const o = q.objectives[questMarkObjective(def, q.justMarked)];
+      if (o) this.addKill(`${questMarkLabel(def, q.justMarked)} · ${o.label} ${o.current}/${o.target}`);
+    }
+    if (q.done && !this.questDone && prev) {
+      this.showQuestToast('Missão concluída', q.title, `+${q.reward} Pepitas · +${q.xp} XP`, true);
+    }
     const box = $('quest');
     box.hidden = false;
     box.classList.toggle('done', q.done);

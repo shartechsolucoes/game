@@ -43,7 +43,9 @@ import {
   existingLayer,
   portalFloor,
   QUESTS,
+  QUEST_PLACE_CHECK_MS,
   buildQuestState,
+  questPlaceHits,
   buildXpState,
   levelForXp,
   XP_REWARDS,
@@ -156,6 +158,10 @@ interface PlayerRuntime {
   quest: { progress: Record<string, number>; done: boolean };
   /** Qual missão da sequência está ativa. */
   questId: string;
+  /** O progresso salvo já chegou do banco: antes disso nada conta (senão contaria de novo missão já paga). */
+  questLoaded: boolean;
+  /** Quando o servidor confere de novo os lugares de missão (ms). */
+  questPlaceAt: number;
   /** Evita reenviar o aviso de troca de camada a cada tick enquanto o jogador está no portal. */
   portalSent: boolean;
   /** Tipo de visão do jogador, salvo junto com a posição. */
@@ -419,6 +425,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       throwReadyAt: 0,
       quest: { progress: {}, done: false },
       questId: MAIN_QUEST,
+      questLoaded: false,
+      questPlaceAt: 0,
       portalSent: false,
       view: saved?.view ?? 'third',
       itemReadyAt: 0,
@@ -463,11 +471,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       if (!rt) return;
       rt.questId = active.id;
       rt.quest = active.quest;
+      rt.questLoaded = true;
       this.clock.setTimeout(() => this.sendQuest(client.sessionId), 1500);
-      // Chegar a uma camada conta para a missão de exploração (e dá XP de exploração na primeira vez).
-      if (this.questProgress(client.sessionId, `visit${this.state.layerId}`)) {
-        this.grantXp(client.sessionId, XP_REWARDS.explore, 'explore');
-      }
     })();
 
     // Nível e XP do jogador: o nível vai no estado (todos veem), a XP só para ele.
@@ -559,6 +564,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
         this.respawnPlayer(player);
       }
 
+      this.checkQuestPlaces(id, player, rt, now);
       rt.history.push({ t: now, x: player.x, y: player.y, z: player.z });
       while (rt.history.length > 1 && rt.history[0].t < cutoff) rt.history.shift();
     });
@@ -570,6 +576,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       for (const portal of this.level.portals) {
         if (Math.hypot(player.x - portal.x, player.z - portal.z) <= portal.radius) {
           rt.portalSent = true;
+          // Atravessar o portal conta aqui, onde o servidor viu o jogador dentro dele (não ao entrar na outra sala).
+          this.questProgress(client.sessionId, `portal${portal.targetLayer}`);
           client.send(MSG.LayerChange, { targetLayer: portal.targetLayer } satisfies LayerChangeEvent);
           break;
         }
@@ -880,6 +888,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     const quantity = pickupAmount(kind, size);
     client.send(MSG.PickupGot, { kind, label: def.label, quantity } satisfies PickupEvent);
     this.questProgress(sessionId, 'collect');
+    this.questProgress(sessionId, `collect_${kind}`);
     this.grantXp(sessionId, XP_REWARDS.pickup, 'pickup');
     void addItem(player.name, kind, quantity)
       .then(() => this.sendInventory(sessionId))
@@ -905,29 +914,49 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     } satisfies InventoryState);
   }
 
-  private sendQuest(sessionId: string) {
+  private sendQuest(sessionId: string, justMarked?: string) {
     const rt = this.runtime.get(sessionId);
     const client = this.clients.find((c) => c.sessionId === sessionId);
     if (!rt || !client) return;
-    client.send(MSG.Quest, buildQuestState(QUESTS[rt.questId], rt.quest.progress, rt.quest.done));
+    client.send(MSG.Quest, buildQuestState(QUESTS[rt.questId], rt.quest.progress, rt.quest.done, justMarked));
   }
 
-  /** Soma 1 ao objetivo da missão do jogador; ao completar todos, paga a recompensa. Devolve true se avançou. */
-  private questProgress(sessionId: string, key: string): boolean {
+  /**
+   * Lugares de missão: a posição é a que o próprio servidor simulou, então o cliente não tem como dizer "cheguei".
+   * Conferido a cada QUEST_PLACE_CHECK_MS por jogador vivo.
+   */
+  private checkQuestPlaces(sessionId: string, player: PlayerState, rt: PlayerRuntime, now: number) {
+    if (now < rt.questPlaceAt || !rt.questLoaded || rt.quest.done || !player.alive) return;
+    rt.questPlaceAt = now + QUEST_PLACE_CHECK_MS;
+    const def = QUESTS[rt.questId];
+    for (const hit of questPlaceHits(def, rt.quest.progress, this.state.layerId, player.x, player.y, player.z)) {
+      if (this.questProgress(sessionId, hit.key, hit.mark)) this.grantXp(sessionId, XP_REWARDS.explore, 'explore');
+    }
+  }
+
+  /**
+   * Soma 1 ao objetivo da missão do jogador; ao completar todos, paga a recompensa. Devolve true se avançou.
+   * `mark` (salão ou bioma visitado) conta uma vez só: fica no progresso salvo.
+   */
+  private questProgress(sessionId: string, key: string, mark?: string): boolean {
     const rt = this.runtime.get(sessionId);
     const player = this.state.players.get(sessionId);
-    if (!rt || !player || rt.quest.done) return false;
+    if (!rt || !player || !rt.questLoaded || rt.quest.done) return false;
     const questId = rt.questId;
     const def = QUESTS[questId];
     const obj = def.objectives.find((o) => o.key === key);
     if (!obj || (rt.quest.progress[key] ?? 0) >= obj.target) return false;
+    if (mark) {
+      if (rt.quest.progress[mark]) return false;
+      rt.quest.progress[mark] = 1;
+    }
     rt.quest.progress[key] = Math.min(obj.target, (rt.quest.progress[key] ?? 0) + 1);
     const complete = def.objectives.every((o) => (rt.quest.progress[o.key] ?? 0) >= o.target);
     if (complete) rt.quest.done = true;
     void saveQuest(player.name, questId, rt.quest.progress, rt.quest.done).catch((err) =>
       console.error('[missão] falha ao salvar', err),
     );
-    this.sendQuest(sessionId);
+    this.sendQuest(sessionId, mark);
     if (complete) {
       const client = this.clients.find((c) => c.sessionId === sessionId);
       void addPepitas(player.name, def.reward).then((pepitas) => client?.send(MSG.Wallet, { pepitas }));
@@ -940,11 +969,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
           if (!current || current.questId !== questId) return;
           current.questId = next;
           current.quest = { progress: {}, done: false };
+          current.questPlaceAt = 0;
           this.sendQuest(sessionId);
-          // Quem já está na camada pedida pela próxima missão conta a visita na hora.
-          if (this.questProgress(sessionId, `visit${this.state.layerId}`)) {
-            this.grantXp(sessionId, XP_REWARDS.explore, 'explore');
-          }
         }, 4000);
       }
     }

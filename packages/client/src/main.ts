@@ -800,7 +800,10 @@ async function enterLayer(
   net.onPickup((e) => {
     hud.addKill(`+${e.quantity} ${e.label}`);
   });
-  net.onQuest((q) => hud.setQuest(q));
+  net.onQuest((q) => {
+    hud.setQuest(q);
+    inventoryPanel.setQuest(q);
+  });
   net.onXp((x) => {
     hud.setXp(x);
     inventoryPanel.setXp(x);

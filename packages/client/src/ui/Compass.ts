@@ -29,6 +29,9 @@ export class Compass {
   private marks: Mark[] = [];
   private targets: Target[] = [];
   private last = '';
+  /** Losango da missão ativa (o próximo lugar que falta); fica escondido sem objetivo de lugar. */
+  private quest: Target;
+  private questOn = false;
 
   constructor(root: HTMLElement, level: LevelLayout) {
     this.strip = root.querySelector('.compass-strip') as HTMLElement;
@@ -49,16 +52,32 @@ export class Compass {
     }
     for (const p of level.portals) this.addTarget('portal', p.x, p.z, `Portal para a Camada ${p.targetLayer}`);
     for (const r of level.rooms) if (r.feature === 'merchant') this.addTarget('merchant', r.x, r.z, 'Mercador');
+    this.quest = this.addTarget('quest', 0, 0, 'Missão');
+    this.targets.pop();
+    this.quest.el.style.display = 'none';
   }
 
-  private addTarget(kind: string, x: number, z: number, title: string) {
+  /** Para onde aponta o losango da missão (null esconde). */
+  setQuestTarget(t: { x: number; z: number; label: string } | null) {
+    this.questOn = !!t;
+    if (t) {
+      this.quest.x = t.x;
+      this.quest.z = t.z;
+      this.quest.el.title = `Missão: ${t.label}`;
+    } else this.quest.el.style.display = 'none';
+    this.last = '';
+  }
+
+  private addTarget(kind: string, x: number, z: number, title: string): Target {
     const el = document.createElement('span');
     el.className = `compass-mark ${kind}`;
     el.title = title;
     const dist = document.createElement('small');
     el.append(document.createElement('i'), dist);
     this.strip.append(el);
-    this.targets.push({ el, dist, x, z });
+    const target = { el, dist, x, z };
+    this.targets.push(target);
+    return target;
   }
 
   /** Direção do jogador (yaw em radianos: 0 olha para +z, o norte) e posição, para os marcadores. */
@@ -75,7 +94,7 @@ export class Compass {
       if (show) el.style.left = `${(0.5 + rel / SPAN_DEG) * width}px`;
     };
     for (const m of this.marks) place(m.el, m.deg);
-    for (const t of this.targets) {
+    for (const t of this.questOn ? [...this.targets, this.quest] : this.targets) {
       place(t.el, (Math.atan2(t.x - x, t.z - z) * 180) / Math.PI);
       t.dist.textContent = `${Math.round(Math.hypot(t.x - x, t.z - z))} m`;
     }

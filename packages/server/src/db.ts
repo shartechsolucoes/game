@@ -361,12 +361,19 @@ export async function trade(
   }
 }
 
+/**
+ * Gravações de missão ainda em curso, por jogador. Quem atravessa um portal conclui a missão numa sala e carrega o
+ * progresso na outra logo em seguida: a leitura espera a gravação terminar para não pegar o estado de antes.
+ */
+const pendingQuestSaves = new Map<string, Promise<unknown>>();
+
 /** Progresso salvo de uma missão, ou null se o jogador ainda não começou (ou o banco está fora). */
 export async function loadQuest(
   playerName: string,
   questId: string,
 ): Promise<{ progress: Record<string, number>; done: boolean } | null> {
   if (!pool) return null;
+  await pendingQuestSaves.get(playerName)?.catch(() => undefined);
   const [rows] = await pool.query<RowDataPacket[]>(
     'SELECT progress, done FROM player_quest WHERE player_name = ? AND quest_id = ?',
     [playerName, questId],
@@ -387,11 +394,24 @@ export async function saveQuest(
   done: boolean,
 ): Promise<void> {
   if (!pool) return;
-  await pool.query(
-    `INSERT INTO player_quest (player_name, quest_id, progress, done) VALUES (?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE progress = VALUES(progress), done = VALUES(done)`,
-    [playerName, questId, JSON.stringify(progress), done ? 1 : 0],
-  );
+  const db = pool;
+  // Encadeia na gravação anterior do mesmo jogador, para a ordem no banco ser a ordem dos eventos.
+  const before = pendingQuestSaves.get(playerName) ?? Promise.resolve();
+  const save = before
+    .catch(() => undefined)
+    .then(() =>
+      db.query(
+        `INSERT INTO player_quest (player_name, quest_id, progress, done) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE progress = VALUES(progress), done = VALUES(done)`,
+        [playerName, questId, JSON.stringify(progress), done ? 1 : 0],
+      ),
+    );
+  pendingQuestSaves.set(playerName, save);
+  try {
+    await save;
+  } finally {
+    if (pendingQuestSaves.get(playerName) === save) pendingQuestSaves.delete(playerName);
+  }
 }
 
 /** Soma Pepitas à carteira do jogador e devolve o novo saldo. */

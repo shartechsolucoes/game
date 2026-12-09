@@ -2,9 +2,12 @@ import {
   CLASS_DEFS,
   INVENTORY_SLOTS,
   ITEM_CATEGORIES,
+  QUESTS,
+  QUEST_ORDER,
   type InventoryState,
   type ItemCategory,
   type PlayerClass,
+  type QuestState,
   type XpState,
   inventorySlots,
   itemDef,
@@ -64,7 +67,8 @@ export class InventoryPanel {
   private root = document.getElementById('inventory') as HTMLElement;
   private tabButtons = new Map<Tab, HTMLButtonElement>();
   private body = el('div', 'inv-body');
-  private soon = el('div', 'inv-soon', 'Em breve.');
+  /** Aba Missões: a sequência inteira, com a ativa aberta (objetivos e recompensa). */
+  private questPane = el('div', 'inv-quests');
   private mapPane = el('div', 'inv-map');
   private mapFrame = el('div', 'inv-map-frame');
   /** Lugar de origem do mapa do mundo (#worldmap), para devolvê-lo ao sair da aba. */
@@ -130,6 +134,37 @@ export class InventoryPanel {
     this.xpText.textContent = !x ? 'XP –' : x.span > 0 ? `XP ${x.into} / ${x.span}` : 'Nível máximo';
   }
 
+  /**
+   * Diário de missões: as da sequência antes da ativa estão concluídas, a ativa mostra os objetivos e as seguintes
+   * ficam trancadas (só o nome). Quem decide o progresso é o servidor; aqui só se mostra o último estado.
+   */
+  setQuest(q: QuestState) {
+    const active = QUEST_ORDER.indexOf(q.id);
+    const list = el('ol', 'inv-quest-list');
+    QUEST_ORDER.forEach((id, i) => {
+      const def = QUESTS[id];
+      const done = i < active || (i === active && q.done);
+      const current = i === active && !q.done;
+      const li = el('li', `inv-quest${done ? ' done' : current ? ' current' : ' locked'}`);
+      const head = el('div', 'inv-quest-head');
+      head.append(
+        el('span', 'inv-quest-title', i > active ? '???' : def.title),
+        el('span', 'inv-quest-state', done ? 'Concluída' : current ? 'Em andamento' : 'Trancada'),
+      );
+      li.append(head);
+      if (current) {
+        li.append(el('p', 'inv-quest-desc', def.description));
+        const objs = el('ul', 'inv-quest-objs');
+        for (const o of q.objectives) {
+          objs.append(el('li', o.current >= o.target ? 'ok' : '', `${o.label}: ${o.current}/${o.target}`));
+        }
+        li.append(objs, el('div', 'inv-quest-reward', `Recompensa: ${def.reward} Pepitas · ${def.xp} XP`));
+      }
+      list.append(li);
+    });
+    this.questPane.replaceChildren(list);
+  }
+
   render(state: InventoryState) {
     this.state = state;
     this.renderGrid();
@@ -143,7 +178,7 @@ export class InventoryPanel {
     for (const [id, b] of this.tabButtons) b.classList.toggle('active', id === tab);
     this.body.hidden = tab !== 'inventory';
     this.mapPane.hidden = tab !== 'map';
-    this.soon.hidden = tab !== 'quests';
+    this.questPane.hidden = tab !== 'quests';
     if (tab === 'inventory' && this.player) this.viewer.show(this.player.playerClass);
     else this.viewer.hide();
     if (tab === 'map' && !wasMap) {
@@ -235,7 +270,8 @@ export class InventoryPanel {
 
     this.mapPane.append(this.mapFrame);
     this.mapPane.hidden = true;
-    this.soon.hidden = true;
+    this.questPane.hidden = true;
+    this.questPane.append(el('div', 'inv-quests-empty', 'Entrando no jogo…'));
 
     const footer = el('footer', 'inv-footer');
     const hint = (key: string, label: string) => {
@@ -247,7 +283,7 @@ export class InventoryPanel {
     hint('M', 'Mapa');
     hint('Arrastar', 'Girar personagem');
 
-    win.append(header, this.body, this.mapPane, this.soon, footer);
+    win.append(header, this.body, this.mapPane, this.questPane, footer);
     this.root.replaceChildren(win);
     // Clique fora da janela fecha.
     this.root.addEventListener('click', (e) => {
