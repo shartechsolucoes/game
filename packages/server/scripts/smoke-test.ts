@@ -13,6 +13,7 @@ import {
   type HitEvent,
   type HurtEvent,
   type PlayerInput,
+  type SpellFxEvent,
 } from '@ambar/shared';
 
 const URL = process.env.SERVER_URL ?? 'http://127.0.0.1:2567';
@@ -90,7 +91,12 @@ const b = await client.joinOrCreate(LAYER_ROOM, {
 await sleep(300);
 
 check('os dois jogadores estão na mesma sala', a.roomId === b.roomId);
-check('A vê 2 jogadores', a.state.players.size === 2, `viu ${a.state.players.size}`);
+// Pelos ids, e não pela conta: pode haver gente jogando na mesma sala.
+check(
+  'A vê os 2 jogadores',
+  [a, b].every((r) => a.state.players.has(r.sessionId)),
+  `viu ${a.state.players.size}`,
+);
 check('B vê o nome de A', b.state.players.get(a.sessionId)?.name === nameA);
 
 // Movimento normal: 1 s andando para a frente ≈ WALK_SPEED metros
@@ -211,11 +217,37 @@ if (Math.hypot(me(a).x - me(b).x, me(a).z - me(b).z) < 2) {
     `B perdeu ${lost}, aviso ${got?.amount}`,
   );
   check('quem leva o golpe recebe de onde veio', (hurt as HurtEvent | null)?.amount === lost);
+
+  // Bola de Fogo: explode em quem está no caminho (antes passava direto e estourava 22 m à frente) e segue a mira.
+  const castFireball = async (pitch: number) => {
+    a.send(MSG.Teleport, { x: me(b).x, z: me(b).z - 7 });
+    await sleep(400);
+    const dx = me(b).x - me(a).x;
+    const dz = me(b).z - me(a).z;
+    const down = Math.atan2(me(a).y + 1.6 - (me(b).y + 0.9), Math.hypot(dx, dz));
+    const hp = me(b).hp;
+    blast = null;
+    a.send(MSG.Spell, { slot: 2, yaw: Math.atan2(dx, dz), pitch: down + pitch, rttMs: 20 });
+    await sleep(900);
+    const ev = blast as SpellFxEvent | null;
+    return { lost: hp - me(b).hp, miss: ev ? Math.hypot(ev.ex - me(b).x, ev.ez - me(b).z) : NaN };
+  };
+  let blast: SpellFxEvent | null = null;
+  a.onMessage(MSG.SpellFx, (ev: SpellFxEvent) => (blast = ev));
+  const direct = await castFireball(0);
+  check(
+    'Bola de Fogo explode no alvo e causa dano',
+    direct.lost > 0 && direct.miss < 1.5,
+    `B perdeu ${direct.lost}, explosão a ${direct.miss.toFixed(1)} m dele`,
+  );
+  await sleep(3600); // recarga
+  const high = await castFireball(-0.9);
+  check('Bola de Fogo mirada para o alto não acerta quem está no chão', high.lost <= 0 && high.miss > 3);
 } else console.log('PULA  confirmação de acerto (a conta de teste não é administradora)');
 
 await a.leave();
 await sleep(1000); // a saída passa pelo servidor (que salva o jogador) antes de chegar a B
-check('B vê A sair', b.state.players.size === 1);
+check('B vê A sair', !b.state.players.has(a.sessionId));
 await b.leave();
 
 console.log(failures ? `\n${failures} falha(s).` : '\nTudo certo.');

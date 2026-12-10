@@ -5,7 +5,7 @@
 export type SpellId = 'spark' | 'fireball' | 'lightning' | 'nova';
 
 /** Ação única do personagem tocada ao conjurar (nomes de `OneShot` no cliente). */
-export type SpellAnimation = 'throw' | 'cast' | 'buff';
+export type SpellAnimation = 'zap' | 'cast' | 'buff';
 
 export interface SpellDef {
   id: SpellId;
@@ -18,7 +18,7 @@ export interface SpellDef {
   cooldownMs: number;
   /** Dano por acerto; em área, dano no centro da explosão ou do pulso. */
   damage: number;
-  /** Alcance (m). Tiros param no primeiro alvo até aqui; a Bola de Fogo explode a essa distância à frente. */
+  /** Alcance (m). Tiros param no primeiro alvo até aqui; a Bola de Fogo explode no primeiro corpo ou obstáculo, ou no fim do alcance. */
   range: number;
   /** Raio de área (m); 0 para magia de alvo único. */
   radius: number;
@@ -26,7 +26,7 @@ export interface SpellDef {
   freezeMs: number;
   /** Distância (m) que a magia empurra os inimigos na área, para longe do conjurador; 0 se não empurra. */
   knockback: number;
-  /** Tempo de voo (ms) até o impacto. A área só causa dano ao chegar, então o dano acompanha o efeito. */
+  /** Tempo de voo (ms) até o impacto; na Bola de Fogo, até o fim do alcance (ver `spellFlightMs`). */
   flightMs: number;
   /** Cor do brilho do efeito visual. */
   color: string;
@@ -48,7 +48,7 @@ export const SPELLS: SpellDef[] = [
     knockback: 0,
     flightMs: 120,
     color: '#8fd3ff',
-    anim: 'throw',
+    anim: 'zap',
   },
   {
     id: 'fireball',
@@ -99,6 +99,14 @@ export const SPELLS: SpellDef[] = [
     anim: 'buff',
   },
 ];
+
+/**
+ * Tempo de voo (ms) até um ponto a `dist` m. A Bola de Fogo voa sempre na mesma velocidade, então alvo perto é atingido
+ * antes. O servidor (dano) e o cliente (desenho) usam a mesma conta.
+ */
+export function spellFlightMs(def: SpellDef, dist: number): number {
+  return def.id === 'fireball' ? def.flightMs * Math.min(1, dist / def.range) : def.flightMs;
+}
 
 export function spellById(id: SpellId): SpellDef {
   const def = SPELLS.find((s) => s.id === id);

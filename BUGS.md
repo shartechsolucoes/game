@@ -2,6 +2,14 @@
 
 Consulte aqui antes de investigar um bug: muitos voltam. Formato: data, sintoma, causa, solução, onde. Novo bug resolvido entra no topo.
 
+## 2026-12-09 — Bola de Fogo atravessa o inimigo, não causa dano, e os tiros não vão onde a mira aponta
+
+- **Sintoma:** o R passa por dentro do monstro sem dano; magias e pedra erram o peito e a cabeça de monstro grande; em terceira pessoa o tiro sai deslocado da cruz.
+- **Causa:** três. (1) O servidor punha a explosão sempre 22 m à frente, na horizontal, sem olhar alvo, rocha nem a inclinação da mira. (2) Todo monstro era uma esfera que só cobria até 1,4 m de altura (`CREATURE_HEIGHT`, `CREATURE_HIT_RADIUS`), e há monstros de até 3 m; nos jogadores a esfera não cobria a cabeça. (3) O servidor atira dos olhos do boneco com o ângulo da câmera, que fica atrás e acima dele.
+- **Solução:** (1) a bola voa na direção da mira e explode no primeiro corpo ou obstáculo (`targetsOnRay`, `raySceneHit`, `explodeAt`); o voo dura conforme a distância (`spellFlightMs`, a mesma conta no desenho). (2) Corpo em cilindro com o tamanho do modelo: `CREATURE_BODY` em constants.ts (o cliente desenha com essa altura), `rayBodyHit` e `bodyDistance` em combat.ts. (3) `CombatFeedback.aimFromEyes` acha o ponto sob a cruz e manda o ângulo dos olhos até ele.
+- **Atenção:** monstro novo precisa de entrada em `CREATURE_BODY`. A Faísca e o Trovão ainda atravessam rocha (só a Bola de Fogo confere o cenário).
+- **Teste:** `npm run test:smoke` (Bola de Fogo no alvo e para o alto).
+
 ## 2026-12-08 — Tela toda preta na Subterra (boneco a 10 km de altura)
 
 - **Sintoma:** na Subterra só aparecem o boneco e o HUD, o resto é preto; ao entrar de novo continua igual.

@@ -90,6 +90,8 @@ export interface ThrowInput {
 
 export interface ProjSpawnEvent {
   id: number;
+  /** Sessão de quem arremessou (para os outros verem o arremesso no personagem dele). */
+  owner: string;
   x: number;
   y: number;
   z: number;

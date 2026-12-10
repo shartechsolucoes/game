@@ -10,7 +10,7 @@ import type { Node } from '@babylonjs/core/node';
 import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import type { Scene } from '@babylonjs/core/scene';
-import { biomeAt, groundHeight, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
+import { biomeAt, groundHeight, walkFloor, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
 import { softDotTexture } from './Footprints.ts';
 import { sound } from './Sound.ts';
 
@@ -282,6 +282,11 @@ export class CombatFx {
     return 'ground';
   }
 
+  /** Chão (ou água) embaixo do ponto. */
+  floorBelow(x: number, y: number, z: number): number {
+    return Math.max(walkFloor(this.level, x, z, y), waterSurfaceAt(this.level, x, z) ?? -Infinity);
+  }
+
   /**
    * Algo bateu no mundo em (x, y, z): respingo na água, faíscas e lascas na rocha, poeira na terra, na areia e na
    * neve. `power` 1 = pedra arremessada. `dir` = de onde veio (os pedaços voltam para esse lado).
@@ -402,6 +407,7 @@ export class CombatFx {
   /**
    * Arco do golpe corpo a corpo, na altura do peito de quem golpeia (`x, y, z` = pés), virado para `yaw`. `range` e
    * `arcDeg` são os da arma (o arco desenhado mostra o alcance de verdade). `color` = brilho do golpe.
+   * `side` = para que lado o golpe vai: 1 da esquerda para a direita, -1 ao contrário (sem ele, alterna).
    * `view` (só o próprio jogador em primeira pessoa): a câmera. Ali o arco deitado ficaria de lado para o olho, então o
    * crescente fica de frente, preso à câmera, e corta a tela na diagonal.
    */
@@ -415,10 +421,11 @@ export class CombatFx {
     arcDeg: number,
     color = '#ffe3a6',
     view?: Node,
+    side = -this.arcSide,
   ) {
     const a = this.arcs[this.nextArc];
     this.nextArc = (this.nextArc + 1) % this.arcs.length;
-    this.arcSide = -this.arcSide;
+    this.arcSide = side;
     a.side = this.arcSide;
     a.sweep = (arcDeg * Math.PI) / 180;
     a.t = 0;
@@ -427,12 +434,12 @@ export class CombatFx {
     if (view) {
       a.node.position.set(0.05, -0.5, 1.1);
       a.node.rotation.set(0, 0, 0);
-      a.mesh.scaling.set(0.8, 1, 0.8);
+      a.mesh.scaling.set(0.8 * side, 1, 0.8); // espelhado para a esquerda: a ponta brilhante vai na frente
       a.mesh.rotation.set(-Math.PI / 2, 0, 0);
     } else {
       a.node.position.set(x + Math.sin(yaw) * 0.25, y + 1.2, z + Math.cos(yaw) * 0.25);
       a.node.rotation.set(Math.max(-0.5, Math.min(0.5, pitch * 0.6)), yaw, 0);
-      a.mesh.scaling.set(range, 1, range);
+      a.mesh.scaling.set(range * side, 1, range);
     }
     // Na primeira pessoa o arco passa pelo céu claro: um tom mais quente para não sumir no branco.
     a.mat.emissiveColor = Color3.FromHexString(view ? '#ffc861' : color);
@@ -454,7 +461,8 @@ export class CombatFx {
       a.node.rotation.z = a.side * (1.0 - 2.0 * ease);
     } else {
       // Deitado em volta do corpo: gira de um lado ao outro do arco da arma, um pouco inclinado (golpe na diagonal).
-      a.mesh.rotation.set(0, a.side * (ease - 0.5) * a.sweep, a.side * 0.35);
+      // Como no machado da animação: desce da direita para a esquerda e volta subindo.
+      a.mesh.rotation.set(0, a.side * (ease - 0.5) * a.sweep, 0.35);
     }
     a.mesh.visibility = Math.sin(Math.PI * Math.min(1, k * 1.15)) ** 0.6;
   }

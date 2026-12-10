@@ -5,14 +5,20 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import type { Scene } from '@babylonjs/core/scene';
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
-import { CREATURE_HEIGHT, CREATURE_LABELS, creatureStats, isCreatureKind } from '@ambar/shared';
+import {
+  CREATURE_LABELS,
+  INTERPOLATION_DELAY_MS,
+  creatureBody,
+  creatureStats,
+  isCreatureKind,
+  rayBodyHit,
+  type Body,
+} from '@ambar/shared';
 import { MESHY_CREATURES, MeshyCreature } from './MeshyCreature.ts';
 import type { NetCreature, NetState } from '../net/Network.ts';
 
 /** Clique com a mira numa criatura até essa distância (m) a seleciona; a ficha some se ela passar disso. */
 const SELECT_RANGE = 60;
-/** Raio (m, na escala 1) do cilindro usado para acertar a criatura com a mira. */
-const SELECT_RADIUS = 0.6;
 
 /** Modelo desenhado de uma criatura (ver MeshyCreature). */
 interface CreatureModel {
@@ -22,8 +28,20 @@ interface CreatureModel {
   dispose(): void;
 }
 
+/** Posição recebida do servidor, com a hora de chegada: a tela mostra o passado (interpolação, como os jogadores). */
+interface Snap {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
 interface View {
+  snaps: Snap[];
   character: CreatureModel;
+  /** Altura e raio do corpo (os mesmos que o servidor usa nos acertos). */
+  size: { height: number; radius: number };
   bar: Mesh;
   info: Mesh;
   targetX: number;
@@ -58,20 +76,12 @@ export class RemoteCreatures {
     if (!cam) return null;
     const o = cam.globalPosition;
     const d = cam.getForwardRay(1).direction;
-    const flat = Math.hypot(d.x, d.z);
     let best: string | null = null;
     let bestT = SELECT_RANGE;
     for (const [id, v] of this.views) {
       if (!v.alive) continue;
-      const p = v.character.root.position;
-      const scale = v.character.root.scaling.y;
-      // Ponto da mira mais perto do eixo da criatura (no plano), depois confere a altura nesse ponto.
-      const t = flat > 1e-4 ? ((p.x - o.x) * d.x + (p.z - o.z) * d.z) / (flat * flat) : 0;
-      if (t < 0 || t > bestT) continue;
-      const dist = Math.hypot(o.x + d.x * t - p.x, o.z + d.z * t - p.z);
-      if (dist > SELECT_RADIUS * scale) continue;
-      const y = o.y + d.y * t;
-      if (y < p.y - 0.2 || y > p.y + CREATURE_HEIGHT * scale + 0.2) continue;
+      const t = rayBodyHit(o, d, this.bodyOf(v), bestT);
+      if (t === null) continue;
       best = id;
       bestT = t;
     }
@@ -93,6 +103,11 @@ export class RemoteCreatures {
       v.targetY = c.y;
       v.targetZ = c.z;
       v.targetYaw = c.yaw;
+      const ultimo = v.snaps.at(-1);
+      if (!ultimo || ultimo.x !== c.x || ultimo.y !== c.y || ultimo.z !== c.z || ultimo.yaw !== c.yaw) {
+        v.snaps.push({ t: performance.now(), x: c.x, y: c.y, z: c.z, yaw: c.yaw });
+        if (v.snaps.length > 30) v.snaps.shift();
+      }
       v.alive = c.alive;
       v.aggro = c.aggro;
       v.hpRatio = c.maxHp > 0 ? c.hp / c.maxHp : 0;
@@ -119,9 +134,18 @@ export class RemoteCreatures {
     return [...this.views.values()].filter((v) => v.alive).map((v) => v.character.root.position);
   }
 
+  private bodyOf(v: View): Body {
+    const p = v.character.root.position;
+    return { x: p.x, y: p.y, z: p.z, ...v.size };
+  }
+
+  /** Corpos das criaturas vivas (para a mira). */
+  bodies(): Body[] {
+    return [...this.views.values()].filter((v) => v.alive).map((v) => this.bodyOf(v));
+  }
+
   /** Chamado a cada quadro. `near` é a posição do jogador: a ficha da selecionada some se ela ficar longe. */
   update(dt: number, near?: { x: number; y: number; z: number }) {
-    const k = Math.min(1, dt * 12);
     const sel = this.selected ? this.views.get(this.selected) : undefined;
     if (sel && !sel.alive) this.selected = null;
     for (const [id, v] of this.views) {
@@ -137,15 +161,29 @@ export class RemoteCreatures {
       if (!v.alive) continue;
       const px = root.position.x;
       const pz = root.position.z;
-      root.position.x += (v.targetX - px) * k;
-      root.position.y += (v.targetY - root.position.y) * k;
-      root.position.z += (v.targetZ - pz) * k;
-      root.rotation.y = lerpAngle(root.rotation.y, v.targetYaw, k);
+      // Posição interpolada entre dois snapshots, uns 100 ms no passado: o movimento sai liso, sem pular a cada pacote.
+      const renderTime = performance.now() - INTERPOLATION_DELAY_MS;
+      const s = v.snaps;
+      let a = s[0];
+      let b = s[0];
+      for (let i = s.length - 1; i >= 0; i--) {
+        if (s[i].t <= renderTime) {
+          a = s[i];
+          b = s[i + 1] ?? s[i];
+          break;
+        }
+      }
+      const span = b.t - a.t;
+      const f = span > 0 ? Math.min(1, Math.max(0, (renderTime - a.t) / span)) : 1;
+      root.position.x = a.x + (b.x - a.x) * f;
+      root.position.y = a.y + (b.y - a.y) * f;
+      root.position.z = a.z + (b.z - a.z) * f;
+      root.rotation.y = lerpAngle(a.yaw, b.yaw, f);
       const speed = dt > 0 ? Math.hypot(root.position.x - px, root.position.z - pz) / dt : 0;
       v.character.update(dt, speed);
-      v.bar.position.set(root.position.x, root.position.y + CREATURE_HEIGHT * root.scaling.y + 0.35, root.position.z);
+      v.bar.position.set(root.position.x, root.position.y + v.size.height + 0.35, root.position.z);
       v.bar.scaling.x = Math.max(0.02, v.hpRatio);
-      v.info.position.set(root.position.x, root.position.y + CREATURE_HEIGHT * root.scaling.y + 0.85, root.position.z);
+      v.info.position.set(root.position.x, root.position.y + v.size.height + 0.85, root.position.z);
     }
   }
 
@@ -203,8 +241,8 @@ export class RemoteCreatures {
     // Casca de gelo do Trovão: esfera translúcida filha do modelo (acompanha a escala da criatura).
     const ice = MeshBuilder.CreateSphere(`creature-ice-${id}`, { diameter: 1, segments: 12 }, this.scene);
     ice.parent = character.root;
-    ice.position.set(0, CREATURE_HEIGHT / 2, 0);
-    ice.scaling.setAll(CREATURE_HEIGHT * 0.75);
+    ice.position.set(0, spec.height / 2, 0);
+    ice.scaling.setAll(Math.max(0.9, spec.height * 0.75));
     ice.isPickable = false;
     const iceMat = new StandardMaterial(`creature-ice-mat-${id}`, this.scene);
     iceMat.emissiveColor = new Color3(0.55, 0.9, 1);
@@ -218,12 +256,14 @@ export class RemoteCreatures {
 
     return {
       character,
+      size: creatureBody(spec.file, c.scale || 1),
       bar,
       info,
       targetX: c.x,
       targetY: c.y,
       targetZ: c.z,
       targetYaw: c.yaw,
+      snaps: [{ t: performance.now(), x: c.x, y: c.y, z: c.z, yaw: c.yaw }],
       attackedAt: c.attackedAt,
       alive: c.alive,
       aggro: c.aggro,

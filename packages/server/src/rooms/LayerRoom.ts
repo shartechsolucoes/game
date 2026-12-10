@@ -16,11 +16,8 @@ import { Room, type Client } from '@colyseus/core';
 import {
   AXE_WEAPON,
   CLASS_DEFS,
-  CREATURE_HEIGHT,
-  CREATURE_HIT_RADIUS,
   CREATURE_LAYERS,
   ENERGY_REGEN_PER_SEC,
-  HIT_SPHERE_RADIUS,
   LAYER_CEILING,
   TONIC_COOLDOWN_MS,
   TONIC_ENERGY,
@@ -91,7 +88,14 @@ import {
   parseTeleport,
   solidSpans,
   parseSpell,
-  raySphereHit,
+  PLAYER_HIT_RADIUS,
+  bodyDistance,
+  creatureBody,
+  rayBodyHit,
+  raySceneHit,
+  spellFlightMs,
+  type Body,
+  type Vec3,
   SPELLS,
   type SpellDef,
   type SpellFxEvent,
@@ -726,12 +730,19 @@ export class LayerRoom extends Room<{ state: LayerState }> {
         break;
       }
       case 'fireball': {
-        // Explode no chão, a `range` metros à frente (horizontal, como o Terremoto).
-        fx.ex = player.x + fwd.x * spell.range;
-        fx.ey = player.y + 0.5;
-        fx.ez = player.z + fwd.z * spell.range;
-        const { ex, ez } = fx;
-        this.clock.setTimeout(() => this.damageInRadius(id, ex, ez, spell.radius, spell.damage), spell.flightMs);
+        // Voa para onde a mira aponta e explode no primeiro inimigo, rocha ou chão do caminho (ou no fim do alcance).
+        const dir = forwardVector(player.yaw, player.pitch);
+        const eye = { x: player.x, y: player.y + eyeHeight(player), z: player.z };
+        const target = this.targetsOnRay(id, eye, dir, spell.range, Date.now() - rewindMs)[0]?.dist;
+        const scene = raySceneHit(this.level, eye, dir, target ?? spell.range);
+        // Um pouco antes da parede ou do chão: a explosão não fica enterrada.
+        const len = scene !== null ? Math.max(0, scene - 0.3) : (target ?? spell.range);
+        const at = { x: eye.x + dir.x * len, y: eye.y + dir.y * len, z: eye.z + dir.z * len };
+        fx.ex = at.x;
+        fx.ey = at.y;
+        fx.ez = at.z;
+        const flight = spellFlightMs(spell, Math.hypot(fx.ex - ox, fx.ey - oy, fx.ez - oz));
+        this.clock.setTimeout(() => this.explodeAt(id, at, spell.radius, spell.damage), flight);
         break;
       }
       case 'nova':
@@ -1041,7 +1052,16 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       bornAt: now,
     };
     this.projectiles.push(p);
-    this.broadcast(MSG.ProjSpawn, { id: p.id, x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz });
+    this.broadcast(MSG.ProjSpawn, {
+      id: p.id,
+      owner: p.owner,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      vx: p.vx,
+      vy: p.vy,
+      vz: p.vz,
+    });
   }
 
   /** Move as pedras em voo (em 4 subpassos, para não atravessar nada) e resolve as batidas. */
@@ -1083,14 +1103,11 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     let found: { id: string; creature: boolean } | null = null;
     this.state.players.forEach((t, id) => {
       if (found || id === p.owner || !t.alive || this.isAlly(p.owner, id)) return;
-      const r = HIT_SPHERE_RADIUS + THROW_RADIUS;
-      if (Math.hypot(p.x - t.x, p.y - (t.y + bodyHeight(t) / 2), p.z - t.z) <= r) found = { id, creature: false };
+      if (bodyDistance(p, this.playerBody(t)) <= THROW_RADIUS) found = { id, creature: false };
     });
     this.state.creatures.forEach((c, cid) => {
       if (found || !c.alive) return;
-      const r = CREATURE_HIT_RADIUS * c.scale + THROW_RADIUS;
-      if (Math.hypot(p.x - c.x, p.y - (c.y + (CREATURE_HEIGHT * c.scale) / 2), p.z - c.z) <= r)
-        found = { id: cid, creature: true };
+      if (bodyDistance(p, this.creatureBody(c)) <= THROW_RADIUS) found = { id: cid, creature: true };
     });
     return found;
   }
@@ -1106,7 +1123,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     this.state.creatures.forEach((c, cid) => {
       if (!c.alive) return;
       const near =
-        Math.hypot(p.x - c.x, p.y - (c.y + (CREATURE_HEIGHT * c.scale) / 2), p.z - c.z) <= THROW_BLAST_RADIUS;
+        Math.hypot(p.x - c.x, p.y - (c.y + this.creatureBody(c).height / 2), p.z - c.z) <= THROW_BLAST_RADIUS;
       if (direct?.id === cid && direct.creature) {
         this.hurtCreature(cid, THROW_DAMAGE, p.owner);
         this.questProgress(p.owner, 'rockHits');
@@ -1131,7 +1148,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (c && wasAlive && this.state.players.has(attackerId)) {
       this.sendHit(attackerId, {
         x: c.x,
-        y: c.y + (CREATURE_HEIGHT * c.scale) / 2,
+        y: c.y + this.creatureBody(c).height / 2,
         z: c.z,
         amount: Math.round(amount),
         kill: killed,
@@ -1145,6 +1162,34 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }
   }
 
+  /** Corpo de um jogador para acertos (cilindro dos pés à cabeça); `pos` = posição rebobinada. */
+  private playerBody(p: PlayerState, pos: Vec3 = p): Body {
+    return { x: pos.x, y: pos.y, z: pos.z, radius: PLAYER_HIT_RADIUS, height: bodyHeight(p) };
+  }
+
+  /** Corpo de uma criatura para acertos: o tamanho do modelo que o jogador vê. */
+  private creatureBody(c: { x: number; y: number; z: number; kind: string; scale: number }): Body {
+    return { x: c.x, y: c.y, z: c.z, ...creatureBody(c.kind, c.scale) };
+  }
+
+  /** Inimigos e criaturas que um tiro atravessa, do mais perto ao mais longe. */
+  private targetsOnRay(attackerId: string, origin: Vec3, dir: Vec3, range: number, targetTime: number) {
+    const all: { id: string; dist: number; creature: boolean }[] = [];
+    this.state.players.forEach((target, id) => {
+      if (id === attackerId || !target.alive || this.isAlly(attackerId, id)) return;
+      const pos = this.positionAt(id, targetTime);
+      if (!pos) return;
+      const dist = rayBodyHit(origin, dir, this.playerBody(target, pos), range);
+      if (dist !== null) all.push({ id, dist, creature: false });
+    });
+    this.state.creatures.forEach((c, id) => {
+      if (!c.alive) return;
+      const dist = rayBodyHit(origin, dir, this.creatureBody(c), range);
+      if (dist !== null) all.push({ id, dist, creature: true });
+    });
+    return all.sort((a, b) => a.dist - b.dist);
+  }
+
   private resolveHitscan(
     attackerId: string,
     attacker: PlayerState,
@@ -1154,29 +1199,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   ): number | null {
     const origin = { x: attacker.x, y: attacker.y + eyeHeight(attacker), z: attacker.z };
     const dir = forwardVector(attacker.yaw, attacker.pitch);
-    const hits: { id: string; dist: number }[] = [];
-
-    this.state.players.forEach((target, id) => {
-      if (id === attackerId || !target.alive || this.isAlly(attackerId, id)) return;
-      const pos = this.positionAt(id, targetTime);
-      if (!pos) return;
-      const center = { x: pos.x, y: pos.y + bodyHeight(target) / 2, z: pos.z };
-      const dist = raySphereHit(origin, dir, center, HIT_SPHERE_RADIUS, weapon.range);
-      if (dist !== null) hits.push({ id, dist });
-    });
-
-    const creatureHits: { id: string; dist: number }[] = [];
-    this.state.creatures.forEach((c, cid) => {
-      if (!c.alive) return;
-      const center = { x: c.x, y: c.y + (CREATURE_HEIGHT * c.scale) / 2, z: c.z };
-      const dist = raySphereHit(origin, dir, center, CREATURE_HIT_RADIUS * c.scale, weapon.range);
-      if (dist !== null) creatureHits.push({ id: cid, dist });
-    });
-
-    const all = [
-      ...hits.map((h) => ({ ...h, creature: false })),
-      ...creatureHits.map((h) => ({ ...h, creature: true })),
-    ].sort((a, b) => a.dist - b.dist);
+    const all = this.targetsOnRay(attackerId, origin, dir, weapon.range, targetTime);
     if (all.length === 0) return null;
     const apply = (h: { id: string; creature: boolean }) => {
       if (h.creature) {
@@ -1202,8 +1225,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     let bestDist = Infinity;
     this.state.players.forEach((other, otherId) => {
       if (otherId === selfId || !other.alive || this.isAlly(selfId, otherId)) return;
-      const center = { x: other.x, y: other.y + bodyHeight(other) / 2, z: other.z };
-      const dist = raySphereHit(origin, dir, center, HIT_SPHERE_RADIUS, range);
+      const dist = rayBodyHit(origin, dir, this.playerBody(other), range);
       if (dist !== null && dist < bestDist) {
         bestDist = dist;
         bestId = otherId;
@@ -1229,6 +1251,17 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     });
     this.state.creatures.forEach((c, cid) => {
       if (c.alive && Math.hypot(c.x - x, c.z - z) <= radius) this.hurtCreature(cid, damage, ownerId);
+    });
+  }
+
+  /** Explosão num ponto: atinge quem tem o corpo a até `radius` m dele, contando a altura. */
+  private explodeAt(ownerId: string, at: Vec3, radius: number, damage: number) {
+    this.state.players.forEach((other, otherId) => {
+      if (otherId === ownerId || !other.alive || this.isAlly(ownerId, otherId)) return;
+      if (bodyDistance(at, this.playerBody(other)) <= radius) this.applyDamage(otherId, damage, ownerId);
+    });
+    this.state.creatures.forEach((c, cid) => {
+      if (c.alive && bodyDistance(at, this.creatureBody(c)) <= radius) this.hurtCreature(cid, damage, ownerId);
     });
   }
 

@@ -5,7 +5,7 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { type Scene } from '@babylonjs/core/scene';
-import { INTERPOLATION_DELAY_MS, PLAYER_HEIGHT, PLAYER_RADIUS } from '@ambar/shared';
+import { INTERPOLATION_DELAY_MS, PLAYER_HEIGHT, PLAYER_HIT_RADIUS, PLAYER_RADIUS, type Body } from '@ambar/shared';
 import { Character, type CharacterTemplate, type OneShot } from './CharacterModel.ts';
 import { ActionWatcher } from './CharacterActions.ts';
 import type { NetState } from '../net/Network.ts';
@@ -35,8 +35,8 @@ interface Remote {
 /** Desenha os outros jogadores, interpolando ~100 ms no passado para o movimento ficar suave. */
 export class RemotePlayers {
   private remotes = new Map<string, Remote>();
-  /** Outro jogador deu um golpe (pés, yaw e pitch): o arco do golpe é desenhado por fora. */
-  onSwing?: (x: number, y: number, z: number, yaw: number, pitch: number) => void;
+  /** Golpe de outro jogador (pés, yaw, pitch e lado), no instante em que acerta: o arco é desenhado por fora. */
+  onSwing?: (x: number, y: number, z: number, yaw: number, pitch: number, side: number) => void;
 
   constructor(
     private scene: Scene,
@@ -75,7 +75,13 @@ export class RemotePlayers {
       }
       r.body.setEnabled(p.alive);
       if (!p.alive) return; // jogador morto: mantém a última posição visível, sem atualizar
-      r.actions.check(p, r.character, () => this.onSwing?.(p.x, p.y, p.z, p.yaw, p.pitch));
+      const { character } = r;
+      r.actions.check(p, () => {
+        const swing = (side: number) => this.onSwing?.(p.x, p.y, p.z, p.yaw, p.pitch, side);
+        if (character) character.playRemote('attack', swing);
+        else swing(1);
+      });
+      character?.setAim(p.pitch);
       r.character?.setAirborne(!p.grounded && p.vy > 0);
       r.character?.setCrouching(p.crouching);
       const last = r.snapshots.at(-1);
@@ -102,8 +108,16 @@ export class RemotePlayers {
   }
 
   /** Centros do corpo dos outros jogadores vivos que não são da sua equipe (para a mira saber se há inimigo nela). */
-  enemies() {
-    return [...this.remotes.values()].filter((r) => r.body.isEnabled() && !r.ally).map((r) => r.body.position);
+  enemies(): Body[] {
+    return [...this.remotes.values()]
+      .filter((r) => r.body.isEnabled() && !r.ally)
+      .map(({ body: { position: p } }) => ({
+        x: p.x,
+        y: p.y - PLAYER_HEIGHT / 2,
+        z: p.z,
+        radius: PLAYER_HIT_RADIUS,
+        height: PLAYER_HEIGHT,
+      }));
   }
 
   /** Os outros jogadores vivos com a classe (o tamanho da pegada depende do modelo). */
@@ -145,9 +159,9 @@ export class RemotePlayers {
     return this.remotes.size;
   }
 
-  /** Toca uma ação única no personagem de outro jogador (ex.: quando ele conjura uma magia). */
+  /** Toca uma ação única no personagem de outro jogador (arremesso ou magia que o servidor avisou). */
   playAction(id: string, action: OneShot) {
-    this.remotes.get(id)?.character?.play(action);
+    this.remotes.get(id)?.character?.playRemote(action);
   }
 
   /** Troca a cápsula pelo modelo do personagem (a cápsula vira só o ponto de ancoragem). */

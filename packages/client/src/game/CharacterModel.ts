@@ -9,6 +9,10 @@ import type { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
 import type { AssetContainer, InstantiatedEntries } from '@babylonjs/core/assetContainer';
 import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import type { Scene } from '@babylonjs/core/scene';
+import type { Observer } from '@babylonjs/core/Misc/observable';
+import { MOTIONS, type MotionName } from './AttackPoses.ts';
+import { createHeldTool, type HeldTool } from './HeldTools.ts';
+import { MotionPlayer, PoseRig } from './PoseRig.ts';
 
 /**
  * Ações do personagem. Modelos sem esqueleto são animados por código; modelos com esqueleto e
@@ -16,8 +20,26 @@ import type { Scene } from '@babylonjs/core/scene';
  */
 export type CharacterAction = 'idle' | 'walk' | 'attack' | 'chop' | 'mine' | 'trade';
 
-/** Ações de uma vez só, tocadas por cima do andar/parado quando o modelo tem o clipe. */
-export type OneShot = 'attack' | 'throw' | 'cast' | 'buff' | 'dash' | 'jump';
+/**
+ * Ações de uma vez só, por cima do andar/parado. Golpe, arremesso e magias são poses por código (AttackPoses.ts), iguais
+ * para todo modelo com esqueleto do Mixamo; `dash` e `jump` são clipes do próprio modelo.
+ */
+export type OneShot = 'attack' | 'throw' | 'zap' | 'cast' | 'buff' | 'dash' | 'jump';
+
+/** Ações feitas por pose. O ataque alterna ida e volta. */
+const MOTION_OF: Partial<Record<OneShot, MotionName[]>> = {
+  attack: ['swing', 'backswing'],
+  throw: ['throw'],
+  zap: ['zap'],
+  cast: ['cast'],
+  buff: ['burst'],
+};
+/** Parado por este tempo (s), o próximo ataque volta a ser o primeiro da sequência. */
+const COMBO_RESET = 1.2;
+/** Nos outros jogadores o aviso chega com o golpe já dado: a animação começa este tanto (s) antes do golpe. */
+const REMOTE_LEAD = 0.06;
+/** Quanto tempo (s) a arma fica na mão dos outros jogadores depois do último golpe. */
+const REMOTE_HOLD = 6;
 
 /** Modelo carregado uma vez; cada personagem é uma instância que compartilha malha e textura. */
 export interface CharacterTemplate {
@@ -75,10 +97,12 @@ export async function loadCharacterTemplate(scene: Scene, url: string): Promise<
       const b = m.getBoundingInfo().boundingBox;
       minY = Math.min(minY, b.minimum.y);
       maxY = Math.max(maxY, b.maximum.y);
-      minX = Math.min(minX, b.minimumWorld.x);
-      maxX = Math.max(maxX, b.maximumWorld.x);
-      minZ = Math.min(minZ, b.minimumWorld.z);
-      maxZ = Math.max(maxZ, b.maximumWorld.z);
+      // Com esqueleto quem põe a malha no lugar são os ossos, não o nó dela: no arqueiro a armadura vem deitada, e a
+      // caixa girada por ela desenhava o personagem quase meio metro atrás da posição dele.
+      minX = Math.min(minX, container ? -b.maximum.x : b.minimumWorld.x);
+      maxX = Math.max(maxX, container ? -b.minimum.x : b.maximumWorld.x);
+      minZ = Math.min(minZ, container ? b.minimum.z : b.minimumWorld.z);
+      maxZ = Math.max(maxZ, container ? b.maximum.z : b.maximumWorld.z);
     }
     return {
       meshes,
@@ -123,6 +147,8 @@ function clipDuration(group: AnimationGroup | null): number {
 }
 
 const ATTACK_TIME = 0.38;
+/** Duração (s) do tranco ao levar dano. */
+const HURT_TIME = 0.35;
 
 /**
  * Trecho de um clipe tocado como ação única: `from`/`to` em segundos do clipe (sem eles, o começo do clipe
@@ -135,17 +161,8 @@ interface ShotSpec {
   to?: number;
   speed: number;
 }
-const SHOT_SPECS: Record<OneShot, ShotSpec[]> = {
-  attack: [
-    { clip: /^double_combo_attack$/i, from: 0.35, to: 1.0, speed: 1.1 },
-    { clip: /^double_combo_attack$/i, from: 1.0, to: 1.65, speed: 1.1 },
-    // Arqueiro: da corda puxada até soltar a flecha (~4,0 s no clipe) e baixar o arco.
-    { clip: /^archery_shot$/i, from: 2.6, to: 4.3, speed: 2.2 },
-    { clip: /attack|shoot|fire/i, speed: 1.4 },
-  ],
-  throw: [{ clip: /pull_and_throw/i, from: 3.3, to: 4.8, speed: 1.7 }],
-  cast: [{ clip: /charge_and_throw/i, from: 4.4, to: 6.1, speed: 1.4 }],
-  buff: [{ clip: /hop_with_arms/i, from: 0.5, to: 1.9, speed: 1.15 }],
+const SHOT_SPECS: Partial<Record<OneShot, ShotSpec[]>> = {
+  attack: [{ clip: /attack|shoot|fire/i, speed: 1.4 }],
   dash: [{ clip: /head_down_charge/i, from: 0, to: 0.5, speed: 0.8 }],
   // A física decola na hora: pula o agachamento do começo e vai até a aterrissagem.
   jump: [{ clip: /^regular_jump$/i, from: 0.45, to: 1.45, speed: 1 }],
@@ -189,6 +206,8 @@ export class Character {
   private restY: number;
   private time = 0;
   private attackT = 0;
+  /** Tranco de dano (s restantes): sem clipe de dano nos modelos, o corpo se joga para trás. */
+  private hurtT = 0;
   private loop: 'chop' | 'mine' | 'trade' | null = null;
   private walkBlend = 0;
   private smoothSpeed = 0;
@@ -210,9 +229,27 @@ export class Character {
   private crouch = 0;
   /** Duração (s) de um ciclo do clipe de andar, na velocidade 1. */
   private walkCycle = 0;
+  /** Golpes por pose (null = modelo sem esqueleto do Mixamo). */
+  private motion: MotionPlayer | null = null;
+  private poseHook: Observer<Scene> | null = null;
+  private combo = 0;
+  private sinceAttack = Infinity;
+  /** Mira (rad, positivo para baixo): o golpe sobe e desce com ela. */
+  private aimPitch = 0;
+  private tools: Partial<Record<HeldTool, Mesh>> = {};
+  /** Ferramenta na mão fora do arremesso, e por quanto tempo ainda (s). */
+  private held: HeldTool | null = null;
+  private heldFor = 0;
+  private stoneInHand = false;
 
   /** `centered`: gira em torno do centro do corpo (jogadores); props mantêm a origem do GLB. */
-  constructor(scene: Scene, template: CharacterTemplate, name: string, height: number, centered = false) {
+  constructor(
+    private scene: Scene,
+    template: CharacterTemplate,
+    private name: string,
+    height: number,
+    centered = false,
+  ) {
     this.root = new TransformNode(`${name}-root`, scene);
     this.pivot = new TransformNode(`${name}-pivot`, scene);
     this.pivot.parent = this.root;
@@ -262,6 +299,14 @@ export class Character {
         g?.setWeightForAllAnimatables(0);
       }
       this.clips.idle?.setWeightForAllAnimatables(1);
+      const rig = PoseRig.from(entries.skeletons[0]);
+      if (rig) {
+        this.motion = new MotionPlayer(rig);
+        // As poses entram depois dos clipes do quadro, que reescrevem todos os ossos.
+        this.poseHook = scene.onAfterAnimationsObservable.add(() => {
+          if (this.root.isEnabled()) this.motion?.apply(this.aimPitch, this.airborne ? 0 : 1 - this.walkBlend);
+        });
+      }
       return;
     }
     template.meshes.forEach((m, i) => {
@@ -295,13 +340,107 @@ export class Character {
     }
   }
 
-  /** Golpe rápido (ataque). */
-  attack() {
+  /** Golpe rápido (ataque). `onHit` roda no instante do golpe. */
+  attack(onHit?: (side: number) => void) {
+    if (this.motion) {
+      if (this.sinceAttack > COMBO_RESET) this.combo = 0;
+      this.sinceAttack = 0;
+      const names = MOTION_OF.attack!;
+      const turn = this.combo++ % names.length;
+      // Ida: da direita para a esquerda (-1); volta: da esquerda para a direita.
+      this.motion.play(names[turn], onHit && (() => onHit(turn === 0 ? -1 : 1)));
+      return;
+    }
     if (!this.play('attack')) this.attackT = ATTACK_TIME;
+    onHit?.(1);
   }
 
-  /** Toca uma ação única do esqueleto. Devolve false se o modelo não tem o clipe. */
-  play(action: OneShot): boolean {
+  /** Levou dano: o corpo se joga para trás por um instante. */
+  hurt() {
+    this.hurtT = HURT_TIME;
+  }
+
+  /**
+   * Toca uma ação única. `onHit` roda no instante em que a pedra ou a magia sai da mão (na hora, se o modelo não tem a
+   * ação). Devolve false se o modelo não tem a ação.
+   */
+  play(action: OneShot, onHit?: () => void): boolean {
+    const motion = MOTION_OF[action]?.[0];
+    if (this.motion && motion) {
+      if (action === 'attack') this.attack(onHit);
+      else {
+        this.stoneInHand = action === 'throw';
+        this.motion.play(motion, onHit);
+      }
+      return true;
+    }
+    const ok = this.playClip(action);
+    onHit?.();
+    return ok;
+  }
+
+  /** Ação de outro jogador: o aviso chega com o golpe já dado, então a antecipação é mais curta. */
+  playRemote(action: OneShot, onHit?: (side: number) => void) {
+    const names = MOTION_OF[action];
+    if (!this.motion || !names) {
+      if (!this.play(action)) this.attackT = ATTACK_TIME;
+      onHit?.(1);
+      return;
+    }
+    let turn = 0;
+    if (action === 'attack') {
+      if (this.sinceAttack > COMBO_RESET) this.combo = 0;
+      this.sinceAttack = 0;
+      turn = this.combo++ % names.length;
+      this.hold('axe', REMOTE_HOLD);
+    }
+    this.stoneInHand = false; // a pedra já está voando
+    const skip = Math.max(0, MOTIONS[names[turn]].hit - REMOTE_LEAD);
+    this.motion.play(names[turn], onHit && (() => onHit(turn === 0 ? -1 : 1)), skip);
+  }
+
+  /** No meio de um golpe, arremesso ou magia: o corpo fica virado para a mira. */
+  get striking(): boolean {
+    return this.motion?.striking ?? false;
+  }
+
+  /** Larga o golpe no meio (morreu): nada mais sai dele. */
+  cancelAction() {
+    this.motion?.cancel();
+  }
+
+  /** Ferramenta na mão (null = mãos livres), por `seconds` (sem ele, até trocar). */
+  hold(tool: HeldTool | null, seconds = Infinity) {
+    this.held = tool;
+    this.heldFor = seconds;
+  }
+
+  /** Para onde o jogador mira na vertical (rad, positivo para baixo). */
+  setAim(pitch: number) {
+    this.aimPitch = pitch;
+  }
+
+  /** Mostra na mão a ferramenta da vez: a pedra até sair da mão, senão a ferramenta escolhida. */
+  private updateTools(dt: number) {
+    if (!this.motion) return;
+    this.heldFor -= dt;
+    if (this.heldFor <= 0) this.held = null;
+    const playing = this.motion.playing;
+    let show: HeldTool | null = this.held;
+    if (playing === 'throw') show = this.stoneInHand && this.motion.winding ? 'stone' : null;
+    else if (playing && playing !== 'swing' && playing !== 'backswing') show = null; // magia: mãos livres
+    if (show && !this.tools[show]) {
+      const { node, length } = this.motion.rig.hand('Right');
+      const mesh = createHeldTool(this.scene, show, `${this.name}-${show}`);
+      mesh.parent = node;
+      // No meio da palma, do lado de dentro da mão.
+      mesh.position.set(-0.1 * length, (show === 'stone' ? 0.6 : 0.42) * length, 0);
+      this.tools[show] = mesh;
+    }
+    for (const [kind, mesh] of Object.entries(this.tools)) mesh.setEnabled(kind === show);
+  }
+
+  private playClip(action: OneShot): boolean {
     const list = this.shots[action];
     if (!list || list.length === 0) return false;
     const shot = list[this.shotTurn++ % list.length];
@@ -378,6 +517,10 @@ export class Character {
       lift -= c * 0.04;
     }
 
+    this.sinceAttack += dt;
+    this.motion?.update(dt);
+    this.updateTools(dt);
+
     let attackWeight = 0;
     if (this.active) {
       // Entra rápido, segura a ação e sai suave para o andar/parado.
@@ -398,6 +541,12 @@ export class Character {
       lift += swing * 0.12;
       squash *= 1 + swing * 0.06;
     }
+    if (this.hurtT > 0) {
+      this.hurtT = Math.max(0, this.hurtT - dt);
+      const jolt = Math.sin((this.hurtT / HURT_TIME) * Math.PI);
+      rotX -= jolt * 0.35; // para trás
+      squash *= 1 - jolt * 0.04;
+    }
     this.updateClips(attackWeight);
 
     // Agachado: sem clipe próprio nos modelos, o corpo abaixa (achata a partir dos pés) e inclina para a frente.
@@ -414,6 +563,8 @@ export class Character {
   }
 
   dispose() {
+    if (this.poseHook) this.scene.onAfterAnimationsObservable.remove(this.poseHook);
+    for (const mesh of Object.values(this.tools)) mesh.dispose();
     this.entries?.dispose();
     this.root.dispose(false, false);
   }

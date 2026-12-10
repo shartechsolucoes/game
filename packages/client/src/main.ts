@@ -315,7 +315,10 @@ const editorPanel = new EditorPanel((choice) => {
 });
 // Camada 1: o mapa não tem tipo de chão, mas a pintura (cor do chão e água) vale lá também.
 editorPanel.setPaintAvailable(!!level.heightmap?.surface || initialLayerId === 1);
-const toolbar = new Toolbar(() => canvas.focus());
+const toolbar = new Toolbar((tool) => {
+  player.setTool(tool === 'axe' || tool === 'pick' || tool === 'hammer' ? tool : null);
+  canvas.focus();
+});
 let pickHintShown = false;
 let hammerHintShown = false;
 const closeInventory = () => {
@@ -340,13 +343,13 @@ const combat = new CombatFeedback(
   scene,
   camera,
   level,
-  { enemies: () => remotes.enemies(), creatures: () => creatures.positions() },
+  { enemies: () => remotes.enemies(), creatures: () => creatures.bodies() },
   {
     cave: initialLayerId === SUBTERRA_LAYER,
     splash: waterEffects ? (x, z, power) => waterEffects.splashAt(x, z, power) : undefined,
   },
 );
-remotes.onSwing = (x, y, z, yaw, pitch) => combat.remoteSwing(x, y, z, yaw, pitch);
+remotes.onSwing = (x, y, z, yaw, pitch, side) => combat.remoteSwing(x, y, z, yaw, pitch, side);
 const effects = new Effects(scene, level, combat.fx);
 const spellFx = new SpellEffects(scene, combat.fx);
 if (import.meta.env.DEV) (window as unknown as { __combat: CombatFeedback }).__combat = combat;
@@ -369,15 +372,45 @@ let selfAlive = true;
 /** Último estado do próprio jogador, para checar recarga e energia antes de conjurar. */
 let selfState: NetPlayer | null = null;
 
-/** Conjura a magia com a mira atual, se a recarga acabou e há energia. O efeito volta pelo servidor. */
+/** Magia já pedida e ainda saindo da mão (até quando, performance.now), para a tecla repetida não conjurar duas vezes. */
+const castingUntil = new Map<number, number>();
+
+/**
+ * Conjura a magia se a recarga acabou e há energia. O pedido sai quando a mão se estende, com a mira daquele instante;
+ * o efeito volta pelo servidor.
+ */
 function castSpell(spell: SpellDef) {
   if (!selfState || !joined || !selfAlive) return;
   const readyAts = [selfState.spell1ReadyAt, selfState.spell2ReadyAt, selfState.spell3ReadyAt, selfState.spell4ReadyAt];
   if (Date.now() < readyAts[spell.slot - 1] || selfState.energy < spell.energyCost) return;
-  const aim = player.getAim();
-  net.sendSpell(spell.slot, aim.yaw, aim.pitch);
-  player.playAction(spell.anim);
-  combat.localSpell(spell);
+  if (performance.now() < (castingUntil.get(spell.slot) ?? 0)) return;
+  castingUntil.set(spell.slot, performance.now() + 500);
+  player.playAction(spell.anim, () => {
+    if (!joined || !selfAlive) return;
+    const aim = combat.aimFromEyes(player.getPosition(), player.getMotion(), player.getAim());
+    net.sendSpell(spell.slot, aim.yaw, aim.pitch);
+    combat.localSpell(spell);
+  });
+}
+
+/** Arremessa uma pedra: ela sai quando a mão solta, com a mira daquele instante. */
+function throwRock() {
+  player.playAction('throw', () => {
+    if (!joined || !selfAlive) return;
+    const aim = player.getAim();
+    net.sendThrow(aim.yaw, aim.pitch);
+    combat.localThrow();
+  });
+}
+
+/** Golpe de machado: o pedido, o arco e o som saem juntos quando a lâmina atravessa a frente. */
+function swingAxe() {
+  player.playAttack((side) => {
+    if (!joined || !selfAlive) return;
+    const aim = player.getAim();
+    net.sendAttack(aim.yaw, aim.pitch, 'axe');
+    combat.localSwing(player.getPosition(), aim.yaw, aim.pitch, !player.isThirdPerson(), side);
+  });
 }
 let accumulator = 0;
 let ambientCave: boolean | null = null;
@@ -489,32 +522,29 @@ canvas.addEventListener('mousedown', (e) => {
   }
   if (e.button === 2 && player.locked) {
     // Botão direito: arremessa uma pedra.
-    const aim = player.getAim();
-    net.sendThrow(aim.yaw, aim.pitch);
-    player.playAction('throw');
-    combat.localThrow();
+    throwRock();
     return;
   }
   if (e.button !== 0 || !player.locked) return;
   // Selecionar: mãos livres, o clique não age.
   if (toolbar.current === 'select') return;
-  const aim = player.getAim();
   // O clique esquerdo usa a ferramenta escolhida na barra.
   if (toolbar.current === 'rock') {
-    net.sendThrow(aim.yaw, aim.pitch);
-    combat.localThrow();
-  } else if (toolbar.current === 'axe') {
-    net.sendAttack(aim.yaw, aim.pitch, 'axe');
-    combat.localSwing(player.getPosition(), aim.yaw, aim.pitch, !player.isThirdPerson());
-  } else if (toolbar.current === 'pick' && !pickHintShown) {
+    throwRock();
+    return;
+  }
+  if (toolbar.current === 'axe') {
+    swingAxe();
+    return;
+  }
+  if (toolbar.current === 'pick' && !pickHintShown) {
     pickHintShown = true;
     hud.addKill('Picareta: ainda não há minérios no mapa para quebrar.');
   } else if (toolbar.current === 'hammer' && !hammerHintShown) {
     hammerHintShown = true;
     hud.addKill('Martelo: a construção de vilas ainda não chegou.');
   }
-  if (toolbar.current === 'rock') player.playAction('throw');
-  else player.playAttack();
+  player.playAttack();
 });
 // Roda do mouse no modo construtor: muda o tamanho dos próximos itens.
 canvas.addEventListener(
@@ -727,9 +757,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyT' && !e.repeat && joined && selfAlive && player.locked) {
-    const aim = player.getAim();
-    net.sendThrow(aim.yaw, aim.pitch);
-    player.playAction('throw');
+    throwRock();
     return;
   }
 });
@@ -839,6 +867,7 @@ async function enterLayer(
   });
   net.onProjSpawn((e) => {
     effects.spawnRock(e);
+    if (e.owner !== net.sessionId) remotes.playAction(e.owner, 'throw');
   });
   net.onProjImpact((e) => {
     effects.rockImpact(e);

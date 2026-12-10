@@ -3,12 +3,13 @@ import type { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   AXE_WEAPON,
-  CREATURE_HIT_RADIUS,
-  HIT_SPHERE_RADIUS,
   THROW_GRAVITY,
   THROW_SPEED,
   eyeHeight,
-  raySphereHit,
+  forwardVector,
+  rayBodyHit,
+  raySceneHit,
+  type Body,
   type HitEvent,
   type HurtEvent,
   type LevelLayout,
@@ -25,8 +26,10 @@ import type { ToolId } from '../ui/Toolbar.ts';
 const ROCK_TARGET_RANGE = 40;
 /** Distâncias (m) das marcas de queda da pedra na mira. */
 const DROP_MARKS = [10, 20, 30];
-/** Altura (m) do centro de uma criatura acima dos pés, para a mira. */
+/** Altura (m, na escala 1) em que uma criatura atingida solta lascas. */
 const CREATURE_CENTER = 0.7;
+/** Até onde (m) procurar o que está sob a mira; nada no caminho, o tiro vai para esse ponto. */
+const AIM_FAR = 60;
 
 /** Mira de cada ferramenta da barra. */
 const STYLE_OF: Record<ToolId, CrosshairStyle> = {
@@ -39,8 +42,8 @@ const STYLE_OF: Record<ToolId, CrosshairStyle> = {
 
 /** Quem fornece posições para a mira e os golpes dos outros. */
 interface Sources {
-  enemies: () => Vector3[];
-  creatures: () => Vector3[];
+  enemies: () => Body[];
+  creatures: () => Body[];
 }
 
 /**
@@ -59,7 +62,7 @@ export class CombatFeedback {
   constructor(
     private scene: Scene,
     private camera: UniversalCamera,
-    level: LevelLayout,
+    private level: LevelLayout,
     private sources: Sources,
     opts: { cave: boolean; splash?: (x: number, z: number, power: number) => void },
   ) {
@@ -67,16 +70,25 @@ export class CombatFeedback {
     this.fx = new CombatFx(scene, level, light, opts.splash);
   }
 
-  /** O próprio jogador golpeou (corpo a corpo): o arco sai já no clique, sem esperar o servidor. */
-  localSwing(feet: { x: number; y: number; z: number }, yaw: number, pitch: number, firstPerson: boolean) {
+  /**
+   * O próprio jogador golpeou (corpo a corpo): o arco sai no instante do golpe da animação, sem esperar o servidor.
+   * `side` = lado do golpe (ver CombatFx.swing).
+   */
+  localSwing(
+    feet: { x: number; y: number; z: number },
+    yaw: number,
+    pitch: number,
+    firstPerson: boolean,
+    side?: number,
+  ) {
     const view = firstPerson ? this.camera : undefined;
-    this.fx.swing(feet.x, feet.y, feet.z, yaw, pitch, AXE_WEAPON.range, AXE_WEAPON.arcDeg, undefined, view);
+    this.fx.swing(feet.x, feet.y, feet.z, yaw, pitch, AXE_WEAPON.range, AXE_WEAPON.arcDeg, undefined, view, side);
     this.crosshair.fired(0.6);
   }
 
   /** Golpe de outro jogador (visto no estado do servidor). */
-  remoteSwing(x: number, y: number, z: number, yaw: number, pitch: number) {
-    this.fx.swing(x, y, z, yaw, pitch, AXE_WEAPON.range, AXE_WEAPON.arcDeg);
+  remoteSwing(x: number, y: number, z: number, yaw: number, pitch: number, side?: number) {
+    this.fx.swing(x, y, z, yaw, pitch, AXE_WEAPON.range, AXE_WEAPON.arcDeg, undefined, undefined, side);
   }
 
   /** O próprio jogador arremessou: a mira abre. */
@@ -188,21 +200,41 @@ export class CombatFeedback {
     });
   }
 
+  /**
+   * Direção dos olhos do boneco até o que está sob a mira. O servidor atira dos olhos, mas em terceira pessoa a câmera
+   * fica atrás e acima deles: com o mesmo ângulo da câmera o tiro passava ao lado do ponto mirado.
+   */
+  aimFromEyes(
+    feet: { x: number; y: number; z: number },
+    motion: { crouching: boolean },
+    aim: { yaw: number; pitch: number },
+  ): { yaw: number; pitch: number } {
+    const cam = this.camera.globalPosition;
+    const dir = forwardVector(aim.yaw, aim.pitch);
+    const eye = { x: feet.x, y: feet.y + eyeHeight(motion), z: feet.z };
+    // Começa na altura do boneco: o que está entre a câmera e ele não conta.
+    const skip = Math.max(0, (eye.x - cam.x) * dir.x + (eye.y - cam.y) * dir.y + (eye.z - cam.z) * dir.z);
+    const from = { x: cam.x + dir.x * skip, y: cam.y + dir.y * skip, z: cam.z + dir.z * skip };
+    let dist = AIM_FAR;
+    for (const b of [...this.sources.enemies(), ...this.sources.creatures()])
+      dist = Math.min(dist, rayBodyHit(from, dir, b, dist) ?? dist);
+    dist = raySceneHit(this.level, from, dir, dist) ?? dist;
+    // Colado no boneco a correção viraria a mira de lado.
+    if (dist < 1.5) return aim;
+    const x = from.x + dir.x * dist - eye.x;
+    const y = from.y + dir.y * dist - eye.y;
+    const z = from.z + dir.z * dist - eye.z;
+    return { yaw: Math.atan2(x, z), pitch: -Math.atan2(y, Math.hypot(x, z)) };
+  }
+
   /** O raio do centro da tela passa por um inimigo ao alcance da ferramenta? */
   private enemyAimed(feet: { x: number; y: number; z: number }, style: CrosshairStyle): boolean {
     const origin = this.camera.globalPosition;
     const dir = this.fwd;
-    const reach = (c: Vector3) => {
-      const d = Math.hypot(c.x - feet.x, c.z - feet.z);
-      return style === 'melee' ? d <= AXE_WEAPON.range + 0.4 : d <= ROCK_TARGET_RANGE;
-    };
-    for (const c of this.sources.enemies()) {
-      if (reach(c) && raySphereHit(origin, dir, c, HIT_SPHERE_RADIUS, ROCK_TARGET_RANGE + 12) !== null) return true;
-    }
-    for (const f of this.sources.creatures()) {
-      const c = new Vector3(f.x, f.y + CREATURE_CENTER, f.z);
-      if (reach(c) && raySphereHit(origin, dir, c, CREATURE_HIT_RADIUS, ROCK_TARGET_RANGE + 12) !== null) return true;
-    }
-    return false;
+    const reach = style === 'melee' ? AXE_WEAPON.range + 0.4 : ROCK_TARGET_RANGE;
+    return [...this.sources.enemies(), ...this.sources.creatures()].some(
+      (b) =>
+        Math.hypot(b.x - feet.x, b.z - feet.z) <= reach && rayBodyHit(origin, dir, b, ROCK_TARGET_RANGE + 12) !== null,
+    );
   }
 }

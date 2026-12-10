@@ -24,7 +24,7 @@ import {
   type PlayerInput,
 } from '@ambar/shared';
 import { Character, type CharacterTemplate, type OneShot } from './CharacterModel.ts';
-import { ActionWatcher } from './CharacterActions.ts';
+import type { HeldTool } from './HeldTools.ts';
 import { sound, type Surface } from './Sound.ts';
 import { biomeAt, waterSurfaceAt } from '@ambar/shared';
 import type { NetPlayer } from '../net/Network.ts';
@@ -98,7 +98,10 @@ export class PlayerController {
   private initialized = false;
   private body: Mesh;
   private character: Character | null = null;
-  private actions = new ActionWatcher(true);
+  /** Vida anterior do jogador local (para tocar o tranco de dano). */
+  private lastHp: number | null = null;
+  /** Ferramenta escolhida na barra, para a mão do boneco (null = mãos livres). */
+  private tool: HeldTool | null = null;
   private camBaseY = 0;
   /** Altura dos pés suavizada para a câmera em primeira pessoa (ver updateCamera). */
   private fpBaseY = NaN;
@@ -131,7 +134,14 @@ export class PlayerController {
   setTemplate(template: CharacterTemplate | null) {
     this.character?.dispose();
     this.character = template ? new Character(this.camera.getScene(), template, 'self', PLAYER_HEIGHT, true) : null;
+    this.character?.hold(this.tool);
     this.body.isVisible = !this.character;
+  }
+
+  /** Ferramenta na mão do boneco. */
+  setTool(tool: HeldTool | null) {
+    this.tool = tool;
+    this.character?.hold(tool);
   }
 
   /** Aplica a visão salva (sem avisar de volta). */
@@ -239,8 +249,9 @@ export class PlayerController {
 
   /** Recebe o estado autoritativo do servidor para o jogador local. */
   reconcile(server: NetPlayer) {
-    // Ataques aceitos pelo servidor tocam a animação (o golpe já tocou no clique).
-    this.actions.check(server, this.character);
+    if (!server.alive) this.character?.cancelAction();
+    if (this.lastHp !== null && server.hp < this.lastHp) this.character?.hurt();
+    this.lastHp = server.hp;
     if (!this.initialized) {
       this.yaw = server.yaw;
       this.pitch = server.pitch;
@@ -257,14 +268,16 @@ export class PlayerController {
     for (const input of this.pending) applyInput(this.state, input, input.dt, this.level);
   }
 
-  /** Toca a animação de ataque. */
-  playAttack() {
-    this.character?.attack();
+  /** Toca o golpe. `onHit` roda no instante em que ele acerta, com o lado do arco (ver CombatFx.swing). */
+  playAttack(onHit?: (side: number) => void) {
+    if (this.character) this.character.attack(onHit);
+    else onHit?.(1);
   }
 
-  /** Toca uma ação única do personagem (arremesso, poder...). */
-  playAction(action: OneShot) {
-    if (this.character && !this.character.play(action)) this.character.attack();
+  /** Toca uma ação única (arremesso, magia). `onHit` roda quando a pedra ou a magia sai da mão. */
+  playAction(action: OneShot, onHit?: () => void) {
+    if (this.character) this.character.play(action, onHit);
+    else onHit?.();
   }
 
   /** Direção atual da mira, para enviar junto de ataques e habilidades. */
@@ -298,6 +311,11 @@ export class PlayerController {
     this.eyeLevel += (eyeHeight(this.state) - this.eyeLevel) * Math.min(1, dtEye * 12);
     this.body.setEnabled(this.thirdPerson);
     this.character?.root.setEnabled(this.thirdPerson);
+    if (!this.thirdPerson && this.character) {
+      // Boneco escondido, mas o golpe corre: é ele que diz o instante em que o machado acerta ou a pedra sai.
+      this.character.update(dtEye, 0);
+      this.facing = this.yaw;
+    }
     if (this.thirdPerson) {
       this.body.position.set(x, y + PLAYER_HEIGHT / 2, z);
       this.body.rotation.y = this.yaw;
@@ -315,17 +333,20 @@ export class PlayerController {
         this.character.root.position.set(x, y + this.footLift, z);
         // O corpo vira para onde anda; girar só a câmera não gira nem desloca o personagem.
         const speed = dt > 0 ? Math.hypot(x - this.lastBodyX, z - this.lastBodyZ) / dt : 0;
-        if (speed > 0.5) {
-          const target = Math.atan2(x - this.lastBodyX, z - this.lastBodyZ);
+        // No golpe, no arremesso e na magia ele vira depressa para a mira, mesmo andando de lado ou para trás.
+        const striking = this.character.striking;
+        if (striking || speed > 0.5) {
+          const target = striking ? this.yaw : Math.atan2(x - this.lastBodyX, z - this.lastBodyZ);
           let diff = (target - this.facing) % (Math.PI * 2);
           if (diff > Math.PI) diff -= Math.PI * 2;
           else if (diff < -Math.PI) diff += Math.PI * 2;
-          this.facing += diff * Math.min(1, dt * 12);
+          this.facing += diff * Math.min(1, dt * (striking ? 30 : 12));
         }
         this.character.root.rotation.y = this.facing;
         // Pulo: só a decolagem (subindo); cair de um degrau não toca o pulo.
         this.character.setCrouching(!!this.state.crouching);
         this.character.setAirborne(!this.state.grounded && this.state.vy > 0);
+        this.character.setAim(this.pitch);
         this.character.update(dt, speed);
         this.lastBodyX = x;
         this.lastBodyZ = z;

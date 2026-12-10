@@ -1,6 +1,7 @@
 // Página de teste sem servidor: efeitos de combate e mira na Camada 1 (?x=&z=&yaw= para escolher o lugar).
 // Teclas: 1 pedra, 2 golpe, 3-6 magias, 7 acerto, 8 abate, 9 dano recebido, 0 troca a mira. Em `window.__teste` ficam
-// as mesmas ações para chamar pelo console.
+// as mesmas ações para chamar pelo console. `?boneco=matreus` (ou arqueiro, mago) põe um personagem à frente, e as teclas
+// G (golpe), H (arremesso), J (Faísca), K (Bola de Fogo) e L (Nova) tocam a animação dele com os efeitos.
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
@@ -12,8 +13,9 @@ import {
   THROW_SPEED,
   forwardVector,
   groundHeight,
-  raySphereHit,
-  HIT_SPHERE_RADIUS,
+  PLAYER_HIT_RADIUS,
+  rayBodyHit,
+  raySceneHit,
   stepProjectile,
   waterSurfaceAt,
   type SpellId,
@@ -21,6 +23,7 @@ import {
 import './ui/hud.css';
 import { createGame } from './game/Engine.ts';
 import { buildLevel1 } from './game/Level1.ts';
+import { Character, loadCharacterTemplate, type OneShot } from './game/CharacterModel.ts';
 import { CombatFeedback } from './game/CombatFeedback.ts';
 import { Effects } from './game/Effects.ts';
 import { SpellEffects } from './game/Spells.ts';
@@ -59,11 +62,20 @@ const dummies = [6, 11].map((d, i) => {
 });
 
 const water = new WaterEffects(scene, layout);
+/** Corpo dos bonecos para acertos, como o servidor vê um jogador. */
+const bodies = () =>
+  dummies.map(({ position: p }) => ({
+    x: p.x,
+    y: p.y - PLAYER_HEIGHT / 2,
+    z: p.z,
+    radius: PLAYER_HIT_RADIUS,
+    height: PLAYER_HEIGHT,
+  }));
 const combat = new CombatFeedback(
   scene,
   camera,
   layout,
-  { enemies: () => dummies.map((d) => d.position), creatures: () => [] },
+  { enemies: bodies, creatures: () => [] },
   { cave: false, splash: (x, z, p) => water.splashAt(x, z, p) },
 );
 const effects = new Effects(scene, layout, combat.fx);
@@ -117,16 +129,15 @@ function spell(id: SpellId) {
   const fwd = forwardVector(a.yaw, 0);
   const o = { x: f.x + fwd.x * 0.5, y: f.y + EYE - 0.35, z: f.z + fwd.z * 0.5 };
   let e: { x: number; y: number; z: number };
-  if (id === 'spark' || id === 'lightning') {
+  if (id !== 'nova') {
     const dir = forwardVector(a.yaw, a.pitch);
     const eye = { x: f.x, y: f.y + EYE, z: f.z };
     let len = def.range;
-    for (const d of dummies) len = Math.min(len, raySphereHit(eye, dir, d.position, HIT_SPHERE_RADIUS, len) ?? len);
+    for (const b of bodies()) len = Math.min(len, rayBodyHit(eye, dir, b, len) ?? len);
+    // A Bola de Fogo também para na rocha e no chão (mesma conta do servidor).
+    const scene = id === 'fireball' ? raySceneHit(layout, eye, dir, len) : null;
+    if (scene !== null) len = Math.max(0, scene - 0.3);
     e = { x: eye.x + dir.x * len, y: eye.y + dir.y * len, z: eye.z + dir.z * len };
-  } else if (id === 'fireball') {
-    const ex = f.x + fwd.x * def.range;
-    const ez = f.z + fwd.z * def.range;
-    e = { x: ex, y: groundHeight(layout, ex, ez) + 0.5, z: ez };
   } else {
     e = { x: f.x, y: f.y + 0.1, z: f.z };
     o.x = f.x;
@@ -150,6 +161,43 @@ function hurt() {
   sound.sfx('hurt');
 }
 
+/** Personagem de verdade à frente, virado para `?giro=` (rad; sem ele, de lado para a câmera). */
+const BONECOS: Record<string, string> = {
+  matreus: '/assets/personagens/matreus.glb',
+  arqueiro: '/assets/personagens/arqueiro.glb',
+  mago: '/assets/camada1/models/mage.glb',
+};
+let boneco: Character | null = null;
+const bonecoYaw = camera.rotation.y + Number(params.get('giro') ?? Math.PI / 2);
+const template = await loadCharacterTemplate(scene, BONECOS[params.get('boneco') ?? ''] ?? '').catch(() => null);
+if (template) {
+  boneco = new Character(scene, template, 'self', PLAYER_HEIGHT, true);
+  const dir = forwardVector(camera.rotation.y, 0);
+  const dist = Number(params.get('dist') ?? 4);
+  const bx = camera.position.x + dir.x * dist;
+  const bz = camera.position.z + dir.z * dist;
+  boneco.root.position.set(bx, groundHeight(layout, bx, bz), bz);
+  boneco.root.rotation.y = bonecoYaw;
+  boneco.hold('axe');
+}
+/** Toca a ação no personagem, com o efeito saindo no instante do golpe, como no jogo. */
+function agir(action: OneShot) {
+  const c = boneco;
+  if (!c) return;
+  const p = c.root.position;
+  if (action === 'attack') c.attack((side) => combat.remoteSwing(p.x, p.y, p.z, bonecoYaw, 0, side));
+  else if (action !== 'throw') c.play(action);
+  else {
+    c.play('throw', () => {
+      const d = forwardVector(bonecoYaw, 0);
+      const r = { id: nextId++, x: p.x + d.x * 0.6, y: p.y + EYE - 0.2, z: p.z + d.z * 0.6 };
+      const rock = { ...r, vx: d.x * THROW_SPEED, vy: 0, vz: d.z * THROW_SPEED };
+      rocks.push(rock);
+      effects.spawnRock(rock);
+    });
+  }
+}
+
 function setTool(t: ToolId) {
   tool = t;
 }
@@ -167,6 +215,11 @@ const keys: Record<string, () => void> = {
   Digit7: () => hit(false),
   Digit8: () => hit(true),
   Digit9: hurt,
+  KeyG: () => agir('attack'),
+  KeyH: () => agir('throw'),
+  KeyJ: () => agir('zap'),
+  KeyK: () => agir('cast'),
+  KeyL: () => agir('buff'),
   Digit0: () => setTool(tool === 'rock' ? 'axe' : tool === 'axe' ? 'select' : 'rock'),
 };
 window.addEventListener('keydown', (e) => {
@@ -205,11 +258,14 @@ const resume = () => engine.runRenderLoop(frame);
   spell,
   hit,
   hurt,
+  agir,
   setTool,
   freeze,
   resume,
   camera,
   layout,
+  combat,
+  bodies,
   groundAt: (x: number, z: number) => groundHeight(layout, x, z),
   waterAt: (x: number, z: number) => waterSurfaceAt(layout, x, z),
 };
@@ -235,6 +291,7 @@ function frame() {
     }
   }
   water.update(dt);
+  boneco?.update(dt, 0);
   combat.update(dt, feet(), { grounded: true, crouching: false }, aim(), tool, true);
   scene.render();
 }

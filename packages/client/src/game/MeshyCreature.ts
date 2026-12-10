@@ -6,40 +6,77 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import type { Scene } from '@babylonjs/core/scene';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { LoadAssetContainerAsync } from '@babylonjs/core/Loading/sceneLoader';
+import type { AssetContainer } from '@babylonjs/core/assetContainer';
+import { CREATURE_BODY, type CreatureKind } from '@ambar/shared';
+import type { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
 
 /** Jeito de andar de cada criatura do Meshy (o modelo é uma peça só, então o movimento é do corpo inteiro). */
 type Gait = 'heavy' | 'scuttle' | 'hop' | 'lizard';
 
 interface CreatureSpec {
   /** Arquivo em public/assets/meshy (1 m de altura, base no chão). */
-  file: string;
-  /** Altura no jogo (m). */
+  file: CreatureKind;
+  /** Altura no jogo (m): a de CREATURE_BODY (shared), que o servidor usa nos acertos. */
   height: number;
   gait: Gait;
   /** A frente do modelo olha para -Z no arquivo: meia volta para olhar para +Z, como o servidor espera. */
   facesBack?: boolean;
+  /** Tem esqueleto e animações no GLB (ex.: guardiao-muda): toca as animações em vez do balanço por código. */
+  rigged?: boolean;
 }
 
 /** Criaturas do jogo, todas geradas no Meshy. O id da criatura escolhe uma delas (RemoteCreatures.ts). */
-export const MESHY_CREATURES: CreatureSpec[] = [
-  { file: 'golem-cristal', height: 1.9, gait: 'heavy' },
-  { file: 'golem-pedra', height: 2.2, gait: 'heavy' },
-  { file: 'aranha-gelo', height: 1.3, gait: 'scuttle' },
-  { file: 'criatura-folha', height: 1.1, gait: 'hop' },
-  { file: 'lagarto-brasa', height: 0.2, gait: 'lizard' },
-  { file: 'umbraelys', height: 2.0, gait: 'heavy' },
-  { file: 'filhote-ametista', height: 0.8, gait: 'hop' },
+const SPECS: Omit<CreatureSpec, 'height'>[] = [
+  { file: 'golem-cristal', gait: 'heavy' },
+  { file: 'golem-pedra', gait: 'heavy' },
+  { file: 'aranha-gelo', gait: 'scuttle' },
+  { file: 'criatura-folha', gait: 'hop' },
+  { file: 'lagarto-brasa', gait: 'lizard' },
+  { file: 'umbraelys', gait: 'heavy' },
+  { file: 'filhote-ametista', gait: 'hop' },
+  { file: 'monge-ancestral', gait: 'heavy' },
+  { file: 'guardiao-muda', gait: 'heavy', rigged: true },
+  { file: 'gatinho-brasa', gait: 'hop' },
+  { file: 'guardiao-pedra-brasa', gait: 'heavy' },
+  { file: 'behemoth-chifrudo', gait: 'heavy' },
+  { file: 'sprite-folha-musgo', gait: 'hop' },
+  { file: 'behemoth-garra-terra', gait: 'heavy' },
+  { file: 'tita-crepusculo', gait: 'heavy' },
+  { file: 'chifre-cintilante', gait: 'hop' },
+  { file: 'golem-magma-chibi', gait: 'heavy' },
 ];
+export const MESHY_CREATURES: CreatureSpec[] = SPECS.map((s) => ({ ...s, height: CREATURE_BODY[s.file].height }));
 
 /** Ficha do monstro de um tipo (CREATURE_KINDS); tipo desconhecido usa o primeiro. */
 export function creatureSpec(kind: string | undefined): CreatureSpec {
   return MESHY_CREATURES.find((s) => s.file === kind) ?? MESHY_CREATURES[0];
 }
 
+/** Além desta distância (m) da câmera, a animação do GLB para: cada cópia com esqueleto custa CPU a cada quadro. */
+const ANIM_FAR = 40;
+
 /** Duração (s) do bote de ataque. */
 const LUNGE_TIME = 0.45;
 
 const templates = new WeakMap<Scene, Map<string, Promise<Mesh[]>>>();
+const containers = new WeakMap<Scene, Map<string, Promise<AssetContainer>>>();
+
+/** Modelo com esqueleto, carregado uma vez por cena e tirado da cena: cada criatura cria a sua cópia (ossos e animações). */
+function loadContainer(scene: Scene, file: string): Promise<AssetContainer> {
+  let perScene = containers.get(scene);
+  if (!perScene) containers.set(scene, (perScene = new Map()));
+  let pending = perScene.get(file);
+  if (!pending) {
+    pending = LoadAssetContainerAsync(`/assets/meshy/${file}.glb`, scene).then((c) => {
+      c.removeAllFromScene();
+      return c;
+    });
+    perScene.set(file, pending);
+  }
+  return pending;
+}
 
 /** Modelo da criatura, carregado uma vez por cena. */
 function loadTemplate(scene: Scene, file: string): Promise<Mesh[]> {
@@ -52,6 +89,9 @@ function loadTemplate(scene: Scene, file: string): Promise<Mesh[]> {
       for (const m of meshes) {
         m.computeWorldMatrix(true);
         m.setParent(null);
+        // Modelo com esqueleto (ex.: guardiao-muda): sem tirar o esqueleto, o bake colapsa os triângulos num ponto
+        // e aparecem barras esticadas. Sem ele, a malha fica na pose de repouso, que é a que o GLB guarda.
+        if (m.skeleton) m.skeleton = null;
         m.bakeCurrentTransformIntoVertices();
         m.isVisible = false;
         m.isPickable = false;
@@ -81,6 +121,14 @@ export class MeshyCreature {
   private body: TransformNode;
   private phase = Math.random() * 10;
   private lunge = 0;
+  /** Animações do GLB (só criaturas rigged): nome -> grupo; a que está tocando agora. */
+  private anims = new Map<string, AnimationGroup>();
+  private current: AnimationGroup | null = null;
+  private attacking = false;
+  private running = false;
+  /** Velocidade suavizada: a posição chega em pacotes do servidor, então a velocidade crua vai a zero entre eles. */
+  private smooth = 0;
+  private readonly rigged: boolean;
 
   constructor(
     scene: Scene,
@@ -92,6 +140,23 @@ export class MeshyCreature {
     this.body.parent = this.root;
     this.body.scaling.setAll(spec.height);
     if (spec.facesBack) this.body.rotation.y = Math.PI;
+    this.rigged = !!spec.rigged;
+    if (this.rigged) {
+      void loadContainer(scene, spec.file).then(
+        (container) => {
+          if (this.root.isDisposed()) return;
+          const e = container.instantiateModelsToScene((n) => `${name}-${n}`, false);
+          for (const root of e.rootNodes) root.parent = this.body;
+          for (const g of e.animationGroups) {
+            g.stop();
+            // A cópia troca o nome (prefixo + nome do GLB): a chave é o nome original, o que o jogo procura.
+            this.anims.set(g.name.slice(name.length + 1), g);
+          }
+        },
+        (err) => console.warn(`Modelo da criatura ${spec.file} indisponível`, err),
+      );
+      return;
+    }
     void loadTemplate(scene, spec.file).then(
       (meshes) => {
         if (this.root.isDisposed()) return;
@@ -102,6 +167,31 @@ export class MeshyCreature {
   }
 
   update(dt: number, speed: number) {
+    if (this.rigged) {
+      this.smooth += (speed - this.smooth) * Math.min(1, dt * 4);
+      // Longe da câmera ninguém vê a pose: para a animação (poupa CPU) e recomeça quando chega perto.
+      const cam = this.root.getScene().activeCamera;
+      if (cam && Vector3.Distance(cam.position, this.root.position) > ANIM_FAR) {
+        this.attacking = false;
+        this.current?.stop();
+        this.current = null;
+        return;
+      }
+      // Ataque tocando: espera o fim da animação de golpe; senão anda, corre ou para.
+      if (this.attacking) return;
+      // Corrida e andar com folga (histerese): na fronteira de velocidade não fica trocando de clipe.
+      this.running = this.running ? this.smooth > 1.5 : this.smooth > 2;
+      const g = this.anims.get(this.running ? 'run_fast_2' : 'Walking');
+      if (!g) return;
+      if (g !== this.current) {
+        this.current?.stop();
+        this.current = g;
+        g.start(true, 1);
+      }
+      // A passada acompanha o chão; parado, congela a pose em vez de voltar ao repouso (o que travava).
+      g.speedRatio = this.smooth < 0.1 ? 0 : Math.min(1.5, Math.max(0.35, this.smooth / 2.4));
+      return;
+    }
     const moving = Math.min(1, speed / 3);
     const gait = this.spec.gait;
     this.phase += dt * (gait === 'scuttle' ? 6 + speed * 4 : gait === 'hop' ? 4 + speed * 3 : 2 + speed * 2.2);
@@ -145,9 +235,22 @@ export class MeshyCreature {
 
   attack() {
     this.lunge = LUNGE_TIME;
+    if (!this.rigged) return;
+    const g = this.anims.get('Charged_Slash');
+    if (!g) return;
+    this.current?.stop();
+    this.current = g;
+    this.attacking = true;
+    g.start(false, 1, 0, g.to, false);
+    // Ao fim do golpe, volta ao andar.
+    g.onAnimationGroupEndObservable.addOnce(() => {
+      this.attacking = false;
+      this.current = null;
+    });
   }
 
   dispose() {
+    for (const g of this.anims.values()) g.dispose();
     this.root.dispose(false, false);
   }
 }

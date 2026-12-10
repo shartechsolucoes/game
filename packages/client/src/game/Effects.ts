@@ -212,7 +212,7 @@ export class Effects {
 
   // ---- Pedras arremessadas ----
 
-  spawnRock(ev: ProjSpawnEvent) {
+  spawnRock(ev: Omit<ProjSpawnEvent, 'owner'>) {
     this.rockProto ??= (() => {
       const m = MeshBuilder.CreateIcoSphere('throw-rock', { radius: 0.3, subdivisions: 1, flat: true }, this.scene);
       m.material = this.debrisMat;

@@ -5,7 +5,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import type { Scene } from '@babylonjs/core/scene';
-import { spellById, type SpellDef, type SpellFxEvent } from '@ambar/shared';
+import { spellById, spellFlightMs, type SpellDef, type SpellFxEvent } from '@ambar/shared';
 import type { CombatFx } from './CombatFx.ts';
 import { sound } from './Sound.ts';
 
@@ -115,7 +115,7 @@ class Parts {
 
 /**
  * Efeitos visuais das magias (Q, R, Z, X). Quem decide o dano é o servidor: aqui só se desenha, com o
- * mesmo tempo de voo que o servidor usa para aplicar a área (`SpellDef.flightMs`).
+ * mesmo tempo de voo que o servidor usa para aplicar a área (`spellFlightMs`).
  */
 export class SpellEffects {
   private active: Effect[] = [];
@@ -170,7 +170,8 @@ export class SpellEffects {
       dispose: () => parts.dispose(),
     });
     this.sounds(ev.spell, o, e);
-    if (def.flightMs > 0) setTimeout(() => this.arrive(ev.spell, def, o, e), def.flightMs);
+    const flight = spellFlightMs(def, Vector3.Distance(o, e));
+    if (flight > 0) setTimeout(() => this.arrive(ev.spell, def, o, e), flight);
     else this.arrive(ev.spell, def, o, e);
   }
 
@@ -203,6 +204,8 @@ export class SpellEffects {
         fx.impact(e.x, e.y - 0.4, e.z, 0.8, dir, true);
         break;
       case 'fireball': {
+        const floor = fx.floorBelow(e.x, e.y, e.z);
+        const grounded = e.y - floor < def.radius;
         fx.flash(e.x, e.y + 0.4, e.z, '#ffb060', 4);
         // Miolo de chamas grandes e uma coroa rente ao chão até perto do raio do dano.
         fx.burst('fire', e.x, e.y + 0.5, e.z, {
@@ -214,15 +217,16 @@ export class SpellEffects {
           size: 4,
           box: 1.2,
         });
-        fx.burst('fire', e.x, e.y, e.z, {
-          count: 36,
-          color1: '#ff9a3c',
-          color2: '#e8380c',
-          ring: true,
-          power: 2.6,
-          size: 2.4,
-          box: 1.2,
-        });
+        if (grounded)
+          fx.burst('fire', e.x, floor + 0.3, e.z, {
+            count: 36,
+            color1: '#ff9a3c',
+            color2: '#e8380c',
+            ring: true,
+            power: 2.6,
+            size: 2.4,
+            box: 1.2,
+          });
         // A fumaça sobe quando as chamas baixam; junto com elas, as escondia.
         setTimeout(
           () =>
@@ -238,7 +242,7 @@ export class SpellEffects {
           180,
         );
         fx.burst('spark', e.x, e.y, e.z, { count: 26, color1: '#fff1c4', color2: '#ff7a2e', spread: 1.4, power: 1.1 });
-        fx.impact(e.x, e.y - 0.45, e.z, 1.6, undefined, true);
+        if (grounded) fx.impact(e.x, floor + 0.05, e.z, 1.6, undefined, true);
         sound.sfx('explosion', e, 1.2);
         break;
       }
@@ -297,7 +301,7 @@ export class SpellEffects {
 
   /** Bola de Fogo: miolo claro envolto em chamas (partículas) que estoura em luz, com onda de choque no chão. */
   private fireball(p: Parts, def: SpellDef, o: Vector3, e: Vector3): Built {
-    const flight = def.flightMs;
+    const flight = Math.max(1, spellFlightMs(def, Vector3.Distance(o, e)));
     const explodeMs = 420;
     const head = p.sphere(0.2, p.light('#fff0c0'));
     const halo = p.sphere(0.34, p.light(def.color, 0.55));
@@ -310,7 +314,10 @@ export class SpellEffects {
     core.setEnabled(false);
     const ringMat = p.light('#ffb45e');
     const ring = p.ring(ringMat);
-    ring.position.set(e.x, e.y - 0.35, e.z);
+    // A onda de choque corre no chão; explosão no alto não tem.
+    const floor = this.fx ? this.fx.floorBelow(e.x, e.y, e.z) : e.y - 0.5;
+    const grounded = e.y - floor < def.radius;
+    ring.position.set(e.x, floor + 0.15, e.z);
     ring.setEnabled(false);
 
     return {
@@ -330,7 +337,7 @@ export class SpellEffects {
         core.setEnabled(flash < 1);
         core.scaling.setAll(2 * def.radius * 0.5 * out(flash));
         coreMat.alpha = 0.8 * (1 - flash);
-        ring.setEnabled(true);
+        ring.setEnabled(grounded);
         ring.scaling.set(def.radius * out(f), 1, def.radius * out(f));
         ringMat.alpha = 0.95 * (1 - clamp01(f));
       },
