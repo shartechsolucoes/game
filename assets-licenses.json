@@ -408,6 +408,11 @@
       "source": "Meshy AI (Cracked Lava Circle, 2026-05-04), textura de cor extraída do GLB e reduzida a 1024 px em WebP",
       "author": "Gerado com Meshy pela conta do projeto"
     },
+    "camada1/textures/rocha-mina.webp": {
+      "license": "Meshy-Generated",
+      "source": "Meshy AI (Mine Rock Wall Massive, 2026-12-04), paredão projetado de frente e costurado sem emenda por scripts/textura-rocha-meshy.mjs",
+      "author": "Gerado com Meshy pela conta do projeto"
+    },
     "camada1/textures/pintado-rocha.webp": {
       "license": "Obra-Propria",
       "source": "Gerada por código do projeto (scripts/pintar-texturas-camada1.mjs), sem imagem de terceiros.",

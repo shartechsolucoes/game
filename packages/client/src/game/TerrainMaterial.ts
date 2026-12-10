@@ -24,6 +24,14 @@ const TILE = 3.2;
  * ±SLOPE_BLEND graus, e a borda ondula um pouco com ruído para não sair uma linha reta.
  */
 const SLOPE_BLEND = 2.5;
+/**
+ * Textura das pedras e montanhas (rocha-mina.webp: o paredão Mine Rock Wall do Meshy visto de frente, sem emenda, feita
+ * por scripts/textura-rocha-meshy.mjs): cor média da imagem (impressa pelo script), altura/largura e metros por
+ * repetição de perto, de meia distância e de longe.
+ */
+const MINE_MEAN = 'vec3(0.439, 0.399, 0.343)';
+const MINE_RATIO = '0.7559';
+const MINE_TILES = ['13.0', '37.0', '101.0'] as const;
 /** Cosseno do ângulo (o shader compara com a normal y), como literal GLSL. */
 const cosDeg = (deg: number) => Math.cos((deg * Math.PI) / 180).toFixed(4);
 /** smoothstep que vai de 0 (mais íngreme que `deg`) a 1 (mais plano). */
@@ -63,6 +71,7 @@ class TriplanarPlugin extends MaterialPluginBase {
     material: PBRMaterial,
     readonly ground: Texture,
     readonly rock: Texture,
+    readonly mine: Texture,
     private seaLevel: number,
     public paint: DynamicTexture,
     /** Retângulo do mapa de pintura no mundo: minX, minZ, 1/largura, 1/profundidade. */
@@ -87,7 +96,16 @@ class TriplanarPlugin extends MaterialPluginBase {
   }
 
   getSamplers(samplers: string[]): void {
-    samplers.push('terrainGround', 'terrainRock', 'terrainPaint', 'terrainWater', 'terrainBiome', 'terrainShade', 'terrainLavaTex');
+    samplers.push(
+      'terrainGround',
+      'terrainRock',
+      'terrainMine',
+      'terrainPaint',
+      'terrainWater',
+      'terrainBiome',
+      'terrainShade',
+      'terrainLavaTex',
+    );
   }
 
   getUniforms() {
@@ -115,6 +133,7 @@ class TriplanarPlugin extends MaterialPluginBase {
     ubo.setTexture('terrainLavaTex', lavaTexture!);
     ubo.setTexture('terrainGround', this.ground);
     ubo.setTexture('terrainRock', this.rock);
+    ubo.setTexture('terrainMine', this.mine);
     ubo.updateFloat4('terrainPaintBox', ...this.paintBox);
     ubo.setTexture('terrainPaint', this.paint);
     ubo.updateFloat4('terrainWaterBox', ...this.waterBox);
@@ -157,6 +176,10 @@ class TriplanarPlugin extends MaterialPluginBase {
     // brilho próprio (terrainLava soma em finalEmissive);
     // detalhe de perto (kD, até 50 m, fora do chão plano): a mesma textura da rocha em 3,2 m (faces talhadas e vincos)
     // e 0,85 m (pincelada miúda), senão a pedra pintada em 26 m saía lisa e borrada colada na câmera.
+    // terrainMine (rocha-mina.webp) é a textura das pedras e montanhas (pedido do usuário: o paredão Mine Rock Wall do
+    // Meshy): a forma e os veios saem dela (mineD, claro e escuro em volta da média), a cor média é a do bioma puxada
+    // para a da imagem nos campos, na floresta e nas minas. Três tamanhos trocados com a distância, com a divisa
+    // ondulada por ruído, para a repetição não aparecer de longe. O musgo das frestas só fica onde há musgo.
     // Perto (crisp, até ~70 m) o musgo na rocha tem borda definida e mancha cheia; de longe continua a névoa larga
     // de 60%, que de perto parecia um véu verde borrado sobre a pedra.
     // Nos campos e na floresta o cascalho (40° a 52°) é quase só pedra: com metade grama, as fendas dos paredões
@@ -173,6 +196,7 @@ class TriplanarPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_DEFINITIONS: `
         uniform sampler2D terrainGround;
         uniform sampler2D terrainRock;
+        uniform sampler2D terrainMine;
         uniform sampler2D terrainPaint;
         uniform sampler2D terrainWater;
         uniform sampler2D terrainBiome;
@@ -182,6 +206,10 @@ class TriplanarPlugin extends MaterialPluginBase {
         float terrainLava = 0.0;
         vec3 terrainTri(sampler2D t, vec3 p, vec3 w) {
           return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z;
+        }
+        vec3 mineTri(vec3 p, vec3 w, float size) {
+          vec2 k = vec2(1.0, 1.0 / ${MINE_RATIO}) / size;
+          return texture2D(terrainMine, p.zy * k).rgb * w.x + texture2D(terrainMine, p.xz * k + 0.37).rgb * w.y + texture2D(terrainMine, p.xy * k + 0.71).rgb * w.z;
         }
         vec3 paint3(vec3 a, vec3 b, vec3 c, float t) {
           return t < 0.5 ? mix(a, b, clamp(t * 2.0, 0.0, 1.0)) : mix(b, c, clamp(t * 2.0 - 1.0, 0.0, 1.0));
@@ -467,7 +495,23 @@ class TriplanarPlugin extends MaterialPluginBase {
             stone += ((dA.r - 0.5) * 0.5 + (dB - 0.5) * 0.25) * kD;
             gaps *= mix(1.0, 0.45 + 0.55 * smoothstep(0.05, 0.3, dA.g), kD * 0.9);
           }
-          vec3 rockC = paint3(rockLo, rockMd, rockHi, stone) * gaps;
+          float mineFar = far * (0.75 + 0.5 * patchy);
+          float mine2 = smoothstep(70.0, 130.0, mineFar);
+          float mine3 = smoothstep(330.0, 560.0, mineFar);
+          vec3 mineT = mineTri(pw, w, ${MINE_TILES[0]});
+          if (mine2 > 0.0) mineT = mix(mineT, mineTri(pw + 11.3, w, ${MINE_TILES[1]}), mine2);
+          if (mine3 > 0.0) mineT = mix(mineT, mineTri(pw + 29.7, w, ${MINE_TILES[2]}), mine3);
+          float mineL = dot(mineT, vec3(0.299, 0.587, 0.114));
+          float mineMoss = smoothstep(0.03, 0.12, mineT.g - mineT.r);
+          float mineD = mineL / dot(${MINE_MEAN}, vec3(0.299, 0.587, 0.114));
+          float mineOwn = (1.0 - bw.g) * (1.0 - bw.a) * (1.0 - ice);
+          mineD = mix(1.0, mineD, 1.0 - 0.35 * bw.g - 0.35 * ice);
+          vec3 mineHue = mix(vec3(1.0), (mineT / ${MINE_MEAN}) / max(mineL / dot(${MINE_MEAN}, vec3(0.299, 0.587, 0.114)), 0.05), 0.75 * mineOwn * (1.0 - mineMoss));
+          vec3 mineBase = paint3(rockLo, rockMd, rockHi, 0.5 + (stone - 0.5) * mix(0.22, 0.6, bw.g));
+          mineBase = mix(mineBase, ${MINE_MEAN} * 1.2 * (1.0 + (stone - 0.5) * 0.35), 0.6 * mineOwn);
+          vec3 mineC = mineBase * mineHue * mineD;
+          mineC = mix(mineC, vec3(0.34, 0.45, 0.15) * (0.5 + mineL), mineMoss * mineOwn * 0.8);
+          vec3 rockC = mineC * mix(1.0, gaps, mix(0.3, 0.8, bw.g));
           rockC *= mix(vec3(1.0), vec3(1.05, 0.93, 0.85), redBand);
           if (bw.r > 0.01) {
             vec3 mossC = paint3(vec3(0.12, 0.25, 0.08), vec3(0.24, 0.42, 0.13), vec3(0.42, 0.58, 0.2), 0.5 + (blade - 0.5) * 0.6 + (stone - 0.5) * 0.5);
@@ -489,7 +533,7 @@ class TriplanarPlugin extends MaterialPluginBase {
           }
           vec3 screeC = rockC;
           if (scree > 0.001 && bank < 0.999) {
-            vec3 rockAvg = paint3(rockLo, rockMd, rockHi, stone);
+            vec3 rockAvg = mineC;
             vec3 dirtS = mix(bankBase, rockAvg, 0.65 * mossy) * mix(0.78, 0.82, mossy);
             float kP = 1.0 - smoothstep(18.0, 60.0, far);
             screeC = mix(dirtS, rockAvg, mix(0.3, 0.8, mossy));
@@ -587,7 +631,18 @@ export function terrainFarMaterial(scene: Scene, seaLevel: number): PBRMaterial 
   mat.backFaceCulling = false;
   mat.maxSimultaneousLights = 4;
   const p = plugin!;
-  farPlugin = new TriplanarPlugin(mat, p.ground, p.rock, seaLevel, p.paint, p.paintBox, p.water, p.waterBox, true);
+  farPlugin = new TriplanarPlugin(
+    mat,
+    p.ground,
+    p.rock,
+    p.mine,
+    seaLevel,
+    p.paint,
+    p.paintBox,
+    p.water,
+    p.waterBox,
+    true,
+  );
   sharedFar = mat;
   farBase = near;
   return mat;
@@ -604,11 +659,12 @@ export function terrainMaterial(scene: Scene, seaLevel: number): PBRMaterial {
   mat.maxSimultaneousLights = 4;
   const ground = new Texture(`${TEX}/pintado-chao.webp`, scene);
   const rock = new Texture(`${TEX}/pintado-rocha.webp`, scene);
+  const mine = new Texture(`${TEX}/rocha-mina.webp`, scene);
   lavaTexture ??= new Texture(`${TEX}/lava-crosta.webp`, scene);
   lavaTexture.wrapU = Texture.WRAP_ADDRESSMODE;
   lavaTexture.wrapV = Texture.WRAP_ADDRESSMODE;
   lavaTexture.anisotropicFilteringLevel = 8;
-  for (const t of [ground, rock]) {
+  for (const t of [ground, rock, mine]) {
     t.wrapU = Texture.WRAP_ADDRESSMODE;
     t.wrapV = Texture.WRAP_ADDRESSMODE;
     t.anisotropicFilteringLevel = 8;
@@ -630,7 +686,7 @@ export function terrainMaterial(scene: Scene, seaLevel: number): PBRMaterial {
     Texture.NEAREST_SAMPLINGMODE,
   );
   if (!biomeTexture) setTerrainBiomes(scene, undefined);
-  plugin = new TriplanarPlugin(mat, ground, rock, seaLevel, paintTexture, [0, 0, 1, 1], waterTexture, waterBox);
+  plugin = new TriplanarPlugin(mat, ground, rock, mine, seaLevel, paintTexture, [0, 0, 1, 1], waterTexture, waterBox);
   shared = mat;
   return mat;
 }

@@ -260,14 +260,20 @@ export function pintarCoresDoJogo(passo = 1): MapaJogo {
           mossy *= 1 - ice;
         }
         // Visto de cima, os desenhos de perto (lajes, seixos, tufos, musgo) viram a cor média de cada faixa.
-        let rockC = paint3(rockLo, rockMd, rockHi, stone);
+        // Pedra: a cor média de rocha-mina.webp (MINE_MEAN em TerrainMaterial.ts) misturada à do bioma, como no shader.
+        const mineOwn = (1 - de) * (1 - vu) * (1 - ice);
+        const rockAvg = mix(
+          paint3(rockLo, rockMd, rockHi, 0.5 + (stone - 0.5) * (0.22 + 0.38 * de)),
+          mul([0.439, 0.399, 0.343], 1.2 * (1 + (stone - 0.5) * 0.35)),
+          0.6 * mineOwn,
+        );
+        let rockC = rockAvg;
         rockC = mix(rockC, mul(snowC, 0.95), ice * 0.35);
         const moss = smooth(0.62, 0.76, nyRaw + (patchy - 0.5) * 0.12 + (stone - 0.5) * 0.1) * mossy * 0.6;
         rockC = mix(rockC, mul(topC, 0.82), moss);
         if (fl > 0) rockC = mix(rockC, [0.24, 0.42, 0.13], fl * 0.3);
         // Barranco de grama com manchas de terra (média de dirtPatch no shader: ~0,3).
         const bankBase = mix(lipC, mix(mul(topC, 0.8), dirtC, 0.3), mossy);
-        const rockAvg = paint3(rockLo, rockMd, rockHi, stone);
         const dirtS = mul(mix(bankBase, rockAvg, 0.65 * mossy), 0.78 + 0.04 * mossy);
         const screeC = mix(dirtS, rockAvg, 0.3 + 0.5 * mossy);
         const bankC = mix(bankBase, mul(topC, 0.88), 0.25 * mossy);
