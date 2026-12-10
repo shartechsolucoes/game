@@ -18,6 +18,8 @@ import {
   shapeBounds,
   type Heightmap,
   type LevelLayout,
+  WORLD_VAULT,
+  isWorldLayer,
 } from '@ambar/shared';
 import { ROAD_PREFIX, WHEAT_PREFIX } from '../game/Trails.ts';
 import illustrated from './layer1-mapa.json' with { type: 'json' };
@@ -71,7 +73,6 @@ export interface LayerMap {
 
 /** Pontos para onde o jogador pode querer ir; o radar os mantém presos na borda quando estão longe. */
 export function layerLandmarks(level: LevelLayout, layerId: number): Landmark[] {
-  void layerId; // marcos próprios de cada camada entram aqui (a Cidadela da antiga Camada 3 saiu)
   const marks: Landmark[] = level.portals.map((p) => ({
     x: p.x,
     z: p.z,
@@ -79,6 +80,8 @@ export function layerLandmarks(level: LevelLayout, layerId: number): Landmark[] 
     color: 'rgba(190, 120, 255, 0.95)',
     ring: true,
   }));
+  if (isWorldLayer(layerId))
+    marks.push({ ...WORLD_VAULT, label: 'Cofre', color: 'rgba(255, 199, 90, 0.95)', ring: false });
   for (const room of level.rooms) {
     if (room.feature !== 'merchant') continue;
     marks.push({ x: room.x, z: room.z, label: 'Mercador', color: 'rgba(255, 199, 90, 0.95)', ring: false });

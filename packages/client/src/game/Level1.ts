@@ -28,6 +28,7 @@ import { applyAtmosphere } from './Atmosphere.ts';
 import { createSky, dimAtNight } from './Sky.ts';
 import { createSunLighting } from './Shadows.ts';
 import { createLowPolyTrees } from './Trees.ts';
+import { createVault } from './Vault.ts';
 import { createMerchantNpc } from './Merchant.ts';
 import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
@@ -46,6 +47,7 @@ import {
   SUBTERRA_TOP,
   isUnderground,
   portalClearance,
+  WORLD_VAULT,
   portalFloor,
   LAYER_CEILING,
   buildLayout,
@@ -1186,6 +1188,7 @@ export function buildLevel1(scene: Scene, layerId = 1): LevelLayout {
   for (const room of layout.rooms) {
     if (room.feature === 'merchant') createMerchantNpc(scene, room.x, room.z, groundHeight(layout, room.x, room.z));
   }
+  if (isWorldLayer(layerId)) createVault(scene, portalFloor(layout, WORLD_VAULT.x, WORLD_VAULT.z));
   for (const portal of layout.portals) {
     createPortalVisual(
       scene,

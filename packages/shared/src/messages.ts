@@ -2,7 +2,7 @@
 
 import type { PlayerClass } from './classes.ts';
 import type { SpellId } from './spells.ts';
-import type { WorldGuest, WorldInfo } from './world.ts';
+import type { RaidTarget, WorldDefense, WorldGuest, WorldInfo } from './world.ts';
 
 export const MSG = {
   /** Cliente → servidor: um passo de input. */
@@ -31,6 +31,12 @@ export const MSG = {
   WorldEnter: 'world:enter',
   /** Cliente → servidor: mexe na lista de amigos do próprio mundo, pelo mercador. */
   WorldGuest: 'world:guest',
+  /** Cliente → servidor: abre ou fecha o próprio mundo, recolhe o cofre ou compra uma defesa, pelo mercador. */
+  WorldDefense: 'world:defense',
+  /** Cliente → servidor: invade um mundo aberto, pelo mercador. */
+  WorldInvade: 'world:invade',
+  /** Servidor → quem está no mundo: andamento da invasão. */
+  Raid: 'raid',
   /** Servidor → quem está no mundo: há edições novas ou mudou a permissão (buscar em /api/world-edits). */
   WorldChanged: 'world:changed',
   /** Servidor → cliente: aviso curto, mostrado no mural. */
@@ -271,6 +277,10 @@ export interface ShopState {
   guests: WorldGuest[];
   /** Mundos de outros jogadores em que ele pode entrar. */
   visits: WorldInfo[];
+  /** Cofre e defesas do mundo dele. */
+  defense: WorldDefense | null;
+  /** Mundos abertos que ele pode invadir agora. */
+  targets: RaidTarget[];
   error?: string;
 }
 
@@ -279,6 +289,12 @@ export interface ShopTradeInput {
   itemKey: string;
   kind: 'buy' | 'sell';
   quantity: number;
+}
+
+export type WorldDefenseOp = 'open' | 'close' | 'collect' | 'guarda' | 'torre';
+export function parseWorldDefense(raw: unknown): WorldDefenseOp | null {
+  const op = (raw as { op?: unknown } | null)?.op;
+  return op === 'open' || op === 'close' || op === 'collect' || op === 'guarda' || op === 'torre' ? op : null;
 }
 
 /** Pedido do dono sobre a lista de amigos. */

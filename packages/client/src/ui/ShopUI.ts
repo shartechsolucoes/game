@@ -7,6 +7,12 @@ import {
   type WorldGuest,
   type WorldGuestInput,
   type WorldInfo,
+  type WorldDefenseOp,
+  DEFENSES,
+  DEFENSE_KINDS,
+  RAID_SHARE,
+  VAULT_MAX,
+  VAULT_PER_HOUR,
 } from '@ambar/shared';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -23,6 +29,7 @@ export class ShopUI {
   private worldText = $('shop-world-text');
   private worldBtn = $<HTMLButtonElement>('shop-world-btn');
   private ownsWorld = false;
+  private worldOpen = false;
   /** Convite enviado: o campo só esvazia quando o servidor aceita. */
   private inviting = '';
   /** Segundo clique confirma a compra do mundo (é o item mais caro da loja). */
@@ -34,7 +41,11 @@ export class ShopUI {
     private onClose: () => void,
     private onWorld: (action: 'buy' | 'enter', layerId?: number) => void,
     private onGuest: (input: WorldGuestInput) => void,
+    private onDefense: (op: WorldDefenseOp) => void,
+    private onInvade: (layerId: number) => void,
   ) {
+    $('shop-collect').addEventListener('click', () => this.onDefense('collect'));
+    $('shop-open-world').addEventListener('click', () => this.onDefense(this.worldOpen ? 'close' : 'open'));
     const invite = $<HTMLInputElement>('shop-invite-name');
     // As letras digitadas aqui não são teclas do jogo (M abriria o mapa).
     invite.addEventListener('keydown', (e) => {
@@ -71,6 +82,7 @@ export class ShopUI {
 
     this.renderWorld(state);
     this.renderFriends(state);
+    this.renderDefense(state);
 
     const ownedByKey = new Map(state.inventory.map((i) => [i.key, i.quantity]));
     this.catalogEl.replaceChildren(
@@ -103,6 +115,69 @@ export class ShopUI {
       (missing > 0 ? ` Faltam ${missing} pepitas: conclua missões para juntar.` : '');
     this.worldBtn.textContent = `Comprar · ${WORLD_PRICE}`;
     this.worldBtn.disabled = missing > 0;
+  }
+
+  private renderDefense({ defense: d, targets, pepitas }: ShopState) {
+    $('shop-defense').hidden = !d;
+    if (d) {
+      this.worldOpen = d.open;
+      const shield = Math.ceil(d.shieldMs / 60_000);
+      $('shop-defense-note').textContent = d.invader
+        ? `${d.invader} está invadindo agora!`
+        : shield > 0
+          ? `Escudo por ${shield >= 60 ? `${Math.floor(shield / 60)} h ${shield % 60}` : shield} min`
+          : d.open
+            ? 'Aberto a invasões'
+            : 'Fechado';
+      $('shop-vault').textContent = `Cofre: ${d.vault} de ${VAULT_MAX} pepitas`;
+      $('shop-vault-text').textContent =
+        (d.open
+          ? `Rende ${VAULT_PER_HOUR} por hora. Quem invadir pode levar ${RAID_SHARE * 100}%: recolha e defenda.`
+          : `Abra o mundo para o cofre render ${VAULT_PER_HOUR} pepitas por hora. Outros poderão invadir.`) +
+        (d.lastRaid ? ` Última invasão: ${d.lastRaid}` : '');
+      $<HTMLButtonElement>('shop-collect').disabled = d.vault <= 0;
+      $('shop-open-world').textContent = d.open ? 'Fechar mundo' : 'Abrir mundo';
+      $('shop-defenses').replaceChildren(
+        ...DEFENSE_KINDS.map((kind) => {
+          const def = DEFENSES[kind];
+          const note = kind === 'torre' ? 'Atira de longe no invasor.' : 'Persegue e golpeia o invasor.';
+          const full = d[kind] >= def.max;
+          return this.row(
+            `${def.plural}: ${d[kind]} de ${def.max}`,
+            `${note} Posicione com F2, aba Defesas.`,
+            full ? 'Máximo' : `Comprar · ${def.price}`,
+            () => this.onDefense(kind),
+            full || pepitas < def.price,
+          );
+        }),
+      );
+    }
+    $('shop-targets').hidden = targets.length === 0;
+    $('shop-target-list').replaceChildren(
+      ...targets.map((t) =>
+        this.row(t.name, `Cofre com ${t.vault} pepitas`, 'Invadir', () => this.onInvade(t.layerId)),
+      ),
+    );
+  }
+
+  private row(title: string, text: string, action: string, onClick: () => void, disabled = false): HTMLLIElement {
+    const li = document.createElement('li');
+    li.className = 'shop-item';
+    const info = document.createElement('div');
+    info.className = 'shop-item-info';
+    const strong = document.createElement('strong');
+    strong.textContent = title;
+    const small = document.createElement('small');
+    small.textContent = text;
+    info.append(strong, small);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'shop-buy';
+    button.textContent = action;
+    button.disabled = disabled;
+    button.addEventListener('click', onClick);
+    li.append(info, button);
+    return li;
   }
 
   private renderFriends({ world, guests, visits, error }: ShopState) {

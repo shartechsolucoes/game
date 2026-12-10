@@ -42,12 +42,14 @@ export class RemotePlayers {
     private scene: Scene,
     /** Modelo de cada classe (`playerClass` do estado); null = cápsula. */
     private templateFor: (playerClass: string) => CharacterTemplate | null = () => null,
+    /** Mundo de um jogador: os lados são quem mora e o invasor, não as equipes. */
+    private inWorld = false,
   ) {}
 
   /** Chamado a cada atualização de estado do servidor. */
   onState(state: NetState, selfId: string) {
     const now = performance.now();
-    const selfParty = state.players.get(selfId)?.partyId ?? '';
+    const self = state.players.get(selfId);
     const seen = new Set<string>();
     state.players.forEach((p, id) => {
       if (id === selfId) return;
@@ -68,7 +70,7 @@ export class RemotePlayers {
         };
         this.remotes.set(id, r);
       }
-      const ally = selfParty !== '' && p.partyId === selfParty;
+      const ally = !!self && isAllyOf(self, p, this.inWorld);
       if (ally !== r.ally) {
         r.ally = ally;
         r.paintName(ally);
@@ -243,4 +245,13 @@ function hashHue(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return h % 360;
+}
+
+/** Aliado: a mesma regra do servidor (isAlly em LayerRoom). */
+export function isAllyOf(
+  a: { partyId: string; invader: boolean },
+  b: { partyId: string; invader: boolean },
+  inWorld: boolean,
+): boolean {
+  return inWorld ? a.invader === b.invader : a.partyId !== '' && a.partyId === b.partyId;
 }

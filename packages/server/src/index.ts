@@ -21,6 +21,12 @@ import {
   setLayer1Custom,
   setLayerCustom,
   type LayerCustomData,
+  DEFENSES,
+  DEFENSE_PORTAL_DISTANCE,
+  WORLD_EXIT_PORTAL,
+  inClearZone,
+  isDefenseKind,
+  type DefenseKind,
 } from '@ambar/shared';
 import {
   createAccount,
@@ -42,7 +48,17 @@ import {
   validUsername,
   verifyPassword,
 } from './auth.ts';
-import { canBuildWorld, canEnterWorld, editsSince, ensureWorld, inOrder, recordEdit, worldRev } from './worlds.ts';
+import {
+  canBuildWorld,
+  canEnterWorld,
+  editsSince,
+  defenseOf,
+  ensureWorld,
+  inOrder,
+  invaderOf,
+  recordEdit,
+  worldRev,
+} from './worlds.ts';
 import { LayerRoom } from './rooms/LayerRoom.ts';
 
 // .env fica na raiz do projeto (vale para src/ em dev e dist/ em produção).
@@ -240,7 +256,12 @@ const server = new Server({
       if (isWorldLayer(layerId)) {
         try {
           const info = await ensureWorld(layerId);
-          if (info && canBuildWorld(info, name) && /^\/layer-(item|clear)\//.test(req.path)) return next();
+          if (info && canBuildWorld(info, name) && /^\/layer-(item|clear)\//.test(req.path)) {
+            // Durante a invasão ninguém constrói: o dono poderia murar o cofre na frente do invasor.
+            if (invaderOf(layerId))
+              return void res.status(409).json({ ok: false, error: 'Há um invasor no mundo: construa depois.' });
+            return next();
+          }
         } catch {
           return void res.status(503).json({ ok: false, error: 'Banco indisponível' });
         }
@@ -382,13 +403,31 @@ const server = new Server({
           world &&
           (!cleanItem ||
             WORLD_BLOCKED_TOOLS.includes(tool!) ||
-            ['terrain', 'sculpt', 'tunnels', 'pickups', 'creatures', 'portals'].includes(key) ||
+            ['terrain', 'sculpt', 'tunnels', 'pickups', 'portals'].includes(key) ||
             (key === 'surfacePaint' && !'dgrp'.includes(String(cleanItem.kind || '?'))) ||
             (key === 'dug' && cleanItem.kind !== undefined && !VOLUME_KINDS.has(String(cleanItem.kind))))
         ) {
           res.status(400).json({ ok: false, error: 'Isso não pode ser colocado no seu mundo.' });
           return;
         }
+        // Guardas e torres: só os comprados no mercador, do tamanho normal e longe do portal.
+        const defense = world && key === 'creatures';
+        if (defense && op === 'add') {
+          if (!isDefenseKind(cleanItem!.kind))
+            return void res.status(400).json({ ok: false, error: 'Só guardas e torres ficam no seu mundo.' });
+          const far = Math.hypot(cleanItem!.x! - WORLD_EXIT_PORTAL.x, cleanItem!.z! - WORLD_EXIT_PORTAL.z);
+          if (far < DEFENSE_PORTAL_DISTANCE)
+            return void res
+              .status(400)
+              .json({ ok: false, error: `Defesas ficam a pelo menos ${DEFENSE_PORTAL_DISTANCE} m do portal.` });
+          delete (cleanItem as Record<string, unknown>).scale;
+        }
+        // Chegada ao cofre e ao portal sempre livre.
+        const reach = (i: { radius?: number | string }) =>
+          key === 'dug' || key === 'rocks' ? Number(i.radius ?? 1) : 0;
+        const blocks = key !== 'surfacePaint' && key !== 'grass' && key !== 'trails' && key !== 'paths';
+        if (world && op === 'add' && blocks && inClearZone(cleanItem!.x!, cleanItem!.z!, reach(cleanItem as object)))
+          return void res.status(400).json({ ok: false, error: 'Perto do cofre e do portal não se constrói.' });
         const existing = getLayerCustom(layerId);
         // Primeira edição de portais: a lista começa com os de fábrica da camada, que passam a ser editáveis como os demais.
         const seeded =
@@ -414,6 +453,7 @@ const server = new Server({
           for (const raw of batch.slice(0, 2000) as Record<string, unknown>[]) {
             const b = (world ? cleanWorldItem(raw) : raw) as Record<string, unknown>;
             if (!num(b?.x) || !num(b.y) || !num(b.z)) continue;
+            if (world && inClearZone(b.x as number, b.z as number, reach(b as object))) continue;
             const [x, y, z] = [b.x, b.y, b.z] as number[];
             if (num(b.radius) && (b.radius as number) > 0 && (b.radius as number) <= 40) {
               const edit: Record<string, number | string> = { x, y, z, radius: b.radius as number };
@@ -468,6 +508,18 @@ const server = new Server({
                 break;
               }
             }
+          }
+        }
+        if (defense && op === 'add') {
+          const kind = cleanItem!.kind as DefenseKind;
+          const owned = defenseOf(layerId)?.[kind] ?? 0;
+          if (list.filter((i) => i.kind === kind).length > owned) {
+            const { plural } = DEFENSES[kind];
+            const error = owned
+              ? `${plural} no mundo: ${owned} de ${owned} comprados. Compre mais no mercador.`
+              : `Compre ${plural.toLowerCase()} no mercador da ilha para colocar aqui.`;
+            res.status(400).json({ ok: false, error });
+            return;
           }
         }
         if (world && op === 'add' && list.length > WORLD_MAX_ITEMS) {

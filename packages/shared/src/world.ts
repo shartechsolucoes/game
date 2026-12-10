@@ -26,18 +26,89 @@ export const OWN_WORLD_PORTAL = { x: 17, z: -2, yaw: Math.atan2(-17, 2) } as con
 /** Portal de volta, dentro do mundo do jogador, virado para o nascimento. */
 export const WORLD_EXIT_PORTAL = { x: 0, z: 16, yaw: Math.PI } as const;
 
+// --- Invasão e defesa ---
+/** Cofre do mundo: lugar fixo, na praça, do outro lado do portal. */
+export const WORLD_VAULT = { x: 0, z: -18, yaw: 0 } as const;
+/** Nada pode ser construído a esta distância (m) do cofre e do portal: o invasor precisa conseguir chegar. */
+export const WORLD_CLEAR_RADIUS = 5;
+/** Defesas não ficam a menos desta distância (m) do portal: quem chega tem um instante para se situar. */
+export const DEFENSE_PORTAL_DISTANCE = 12;
+/** Pepitas por hora que o cofre de um mundo aberto junta, e o máximo que ele guarda. */
+export const VAULT_PER_HOUR = 12;
+export const VAULT_MAX = 240;
+/** Cofre com menos que isto não aparece para os invasores. */
+export const VAULT_MIN_RAID = 20;
+/** Para roubar: ficar este tempo (ms) a até RAID_RADIUS m do cofre. Leva esta fração do que há nele. */
+export const RAID_STEAL_MS = 12_000;
+export const RAID_RADIUS = 4;
+export const RAID_SHARE = 0.5;
+/** Duração máxima de uma invasão. */
+export const RAID_TIME_MS = 5 * 60_000;
+/** Escudo depois de uma invasão (sem novas invasões, e o cofre não rende). */
+export const SHIELD_ROBBED_MS = 2 * 3_600_000;
+export const SHIELD_HELD_MS = 30 * 60_000;
+/** Defesas à venda no mercador: preço e máximo por mundo. */
+export const DEFENSES = {
+  guarda: { price: 120, max: 8, label: 'Guarda', plural: 'Guardas' },
+  torre: { price: 200, max: 6, label: 'Torre', plural: 'Torres' },
+} as const;
+
+/** Situação do cofre e das defesas de um mundo, para o dono. */
+export interface WorldDefense {
+  open: boolean;
+  vault: number;
+  guarda: number;
+  torre: number;
+  /** Quanto falta (ms) para o escudo acabar; 0 = sem escudo. */
+  shieldMs: number;
+  /** O que aconteceu na última invasão ('' = nenhuma). */
+  lastRaid: string;
+  /** Quem está invadindo agora. */
+  invader: string | null;
+}
+
+/** Mundo aberto que pode ser invadido. */
+export interface RaidTarget extends WorldInfo {
+  vault: number;
+}
+
+/** Andamento da invasão, para todos no mundo. `invader` null = acabou (`text` diz como). */
+export interface RaidEvent {
+  invader: string | null;
+  you?: boolean;
+  msLeft?: number;
+  /** 0 a 1: quanto do roubo já foi feito. */
+  progress?: number;
+  text?: string;
+}
+
 /**
- * Ferramentas do editor que não existem no mundo do jogador: coletáveis e monstros dariam itens e XP sem fim, e água
- * e portais dependem da simulação e das camadas do mapa principal.
+ * Pepitas no cofre em `now`. Rende só aberto e sem escudo. `at` volta ajustado para não perder a fração que ainda não
+ * virou uma pepita inteira.
  */
-export const WORLD_BLOCKED_TOOLS: readonly string[] = [
-  'paintWater',
-  'spring',
-  'pickup',
-  'creature',
-  'portal',
-  'tunnel',
-];
+export function vaultAt(
+  s: { open: boolean; vault: number; at: number; shieldUntil: number },
+  now: number,
+): { vault: number; at: number } {
+  if (!s.open) return { vault: s.vault, at: now };
+  const from = Math.max(s.at, s.shieldUntil);
+  if (now <= from) return { vault: s.vault, at: from };
+  const hour = 3_600_000;
+  const made = Math.floor(((now - from) * VAULT_PER_HOUR) / hour);
+  if (s.vault + made >= VAULT_MAX) return { vault: Math.max(s.vault, VAULT_MAX), at: now };
+  return { vault: s.vault + made, at: from + (made * hour) / VAULT_PER_HOUR };
+}
+
+/** O ponto fica na área que precisa continuar livre (cofre e portal)? `reach` = raio do que está sendo posto. */
+export function inClearZone(x: number, z: number, reach = 0): boolean {
+  return [WORLD_VAULT, WORLD_EXIT_PORTAL].some((p) => Math.hypot(x - p.x, z - p.z) < WORLD_CLEAR_RADIUS + reach);
+}
+
+/**
+ * Ferramentas do editor que não existem no mundo do jogador: coletáveis dariam itens sem fim (criaturas, só as
+ * defesas compradas), e água e portais dependem da simulação e das camadas do mapa principal.
+ */
+export const WORLD_BLOCKED_TOOLS: readonly string[] = ['paintWater', 'spring', 'pickup', 'portal', 'tunnel'];
 
 /** Nome de um portal no mapa e na bússola, pelo destino. */
 export function portalLabel(target: number): string {

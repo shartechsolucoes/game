@@ -34,6 +34,8 @@ export const PlayerState = schema(
     spell4ReadyAt: t.float64().default(0),
     /** Equipe do jogador ('' sem equipe): quem tem o mesmo valor é aliado. */
     partyId: t.string().default(''),
+    /** Está invadindo este mundo (só em mundos de jogadores). */
+    invader: t.boolean().default(false),
   },
   'PlayerState',
 );

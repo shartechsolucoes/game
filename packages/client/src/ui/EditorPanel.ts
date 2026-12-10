@@ -6,6 +6,8 @@ import {
   HOUSE_PIECE_LABELS,
   MESHY_CATALOG,
   MESHY_CREATURE_MENU,
+  DEFENSE_KINDS,
+  type DefenseKind,
   PROPS,
   TRAIL_ROAD_SLOPE,
   TRAIL_ROAD_SLOPE_MAX,
@@ -30,12 +32,14 @@ type Category =
   | 'house'
   | 'blocks'
   | 'creatures'
+  | 'defenses'
   | 'objects'
   | 'collectibles'
   | 'portals';
 
 /** Ícones (SVG 64x64) das abas e das teclas: o painel do editor é só visual; o nome aparece ao passar o mouse. */
 const CATEGORY_ICONS: Record<Category, string> = {
+  defenses: `<path d="M32 6 L54 14 V32 Q54 50 32 58 Q10 50 10 32 V14 Z" fill="#5b8bd0" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M32 6 V58 M10 30 H54" stroke="#e0a43a" stroke-width="4"/>`,
   terrain: `<path d="M4 52 L22 22 L32 36 L42 18 L60 52 Z" fill="#8f8c88" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M22 22 L27 30 L18 30 Z M42 18 L48 28 L37 28 Z" fill="#f2f0ec"/>`,
   paint: `<path d="M40 8 L56 24 L30 50 L14 34 Z" fill="#c9a36a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M14 34 L30 50 Q22 60 8 58 Q6 44 14 34 Z" fill="#4fa83a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/>`,
   portals: `<path d="M18 8 H46 Q52 8 52 16 V56 H12 V16 Q12 8 18 8 Z" fill="#5b8bd0" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><ellipse cx="32" cy="34" rx="12" ry="16" fill="#9fd8ff"/>`,
@@ -101,6 +105,7 @@ const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'plants', label: 'Plantas' },
   { id: 'rocks', label: 'Rochas' },
   { id: 'creatures', label: 'Monstros' },
+  { id: 'defenses', label: 'Defesas (compradas no mercador)' },
   { id: 'homes', label: 'Casas' },
   { id: 'shops', label: 'Comércios' },
   { id: 'build', label: 'Construções' },
@@ -186,6 +191,23 @@ function creatureItems(): MenuItem[] {
     icon: '',
     image: `/assets/icons/creature-${kind}.png`,
     category: 'creatures' as const,
+  }));
+}
+
+const DEFENSE_ICONS: Record<DefenseKind, string> = {
+  guarda: `<circle cx="32" cy="16" r="9" fill="#8f8a80" ${LINE}/><path d="M14 56 Q14 28 32 28 Q50 28 50 56 Z" fill="#6f6a62" ${LINE}/><path d="M32 34 L42 38 V46 Q42 53 32 56 Q22 53 22 46 V38 Z" fill="#e0a43a" ${LINE}/>`,
+  torre: `<path d="M20 58 L23 24 H41 L44 58 Z" fill="#a8a296" ${LINE}/><path d="M16 24 V10 H23 V15 H29 V10 H35 V15 H41 V10 H48 V24 Z" fill="#8f8a80" ${LINE}/><path d="M29 34 H35 V44 H29 Z" fill="#7fe3ff" ${LINE}/>`,
+};
+/** Guardas e torres: só aparecem nos mundos dos jogadores. */
+function defenseItems(): MenuItem[] {
+  return DEFENSE_KINDS.map((kind) => ({
+    id: `creature:${kind}`,
+    tool: 'creature' as const,
+    kind,
+    label: CREATURE_LABELS[kind],
+    key: '',
+    icon: DEFENSE_ICONS[kind],
+    category: 'defenses' as const,
   }));
 }
 
@@ -433,6 +455,7 @@ const ITEMS_TODOS: MenuItem[] = [
   ...houseItems(),
   ...meshyItems(),
   ...creatureItems(),
+  ...defenseItems(),
 ];
 const ITEMS: MenuItem[] = ITEMS_TODOS.filter((it) => !ITEMS_REMOVIDOS.has(it.category));
 
@@ -458,6 +481,7 @@ export class EditorPanel {
   private category: Category = 'terrain';
   private paintAvailable = true;
   private blocked: readonly string[] = [];
+  private inWorld = false;
 
   /** Menu lateral: itens e teclas do tipo da ferramenta escolhida. */
   private side = document.createElement('aside');
@@ -578,13 +602,15 @@ export class EditorPanel {
   }
 
   /** Ferramentas que não existem neste mapa (ver WORLD_BLOCKED_TOOLS); abas que ficam vazias somem. */
-  setBlocked(tools: readonly string[]) {
+  setBlocked(tools: readonly string[], inWorld = false) {
     this.blocked = tools;
+    this.inWorld = inWorld;
     for (const [cat, tab] of this.tabs) tab.hidden = !ITEMS.some((it) => it.category === cat && this.available(it));
     this.showCategory(this.category);
   }
 
   private available(it: MenuItem): boolean {
+    if (it.category === (this.inWorld ? 'creatures' : 'defenses')) return false;
     return (!it.paint || this.paintAvailable) && !this.blocked.includes(it.tool);
   }
 

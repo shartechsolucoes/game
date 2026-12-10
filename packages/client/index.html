@@ -208,6 +208,11 @@
         <div id="quest-reward" class="quest-reward"></div>
       </div>
       <!-- Aviso de missão nova ou concluída, no alto e no meio -->
+      <div id="raid-banner" class="raid-banner panel-v" hidden aria-live="polite">
+        <strong id="raid-title"></strong>
+        <span id="raid-text"></span>
+        <div id="raid-bar" class="raid-bar"><i></i></div>
+      </div>
       <div id="quest-toast" class="quest-toast panel-v" hidden aria-live="polite"></div>
 
       <div id="killfeed" class="killfeed" aria-live="polite"></div>
@@ -332,6 +337,22 @@
               <small id="shop-world-text"></small>
             </div>
             <button id="shop-world-btn" class="shop-buy" type="button"></button>
+          </section>
+          <section id="shop-defense" class="shop-friends" hidden>
+            <h3>Cofre e defesas <small id="shop-defense-note"></small></h3>
+            <div class="shop-item">
+              <div class="shop-item-info">
+                <strong id="shop-vault"></strong>
+                <small id="shop-vault-text"></small>
+              </div>
+              <button id="shop-collect" class="shop-buy" type="button">Recolher</button>
+              <button id="shop-open-world" class="shop-sell" type="button"></button>
+            </div>
+            <ul id="shop-defenses" class="shop-list"></ul>
+          </section>
+          <section id="shop-targets" class="shop-friends" hidden>
+            <h3>Mundos para invadir</h3>
+            <ul id="shop-target-list" class="shop-list"></ul>
           </section>
           <section id="shop-friends" class="shop-friends" hidden>
             <h3>Amigos no seu mundo <small id="shop-guest-count"></small></h3>

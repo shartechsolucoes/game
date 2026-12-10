@@ -38,7 +38,7 @@ import { PlayerController, SIM_STEP } from './game/PlayerController.ts';
 import { setGrassBenders } from './game/Grass.ts';
 import { RemoteCreatures } from './game/RemoteCreatures.ts';
 import { RemotePickups } from './game/RemotePickups.ts';
-import { RemotePlayers } from './game/RemotePlayers.ts';
+import { RemotePlayers, isAllyOf } from './game/RemotePlayers.ts';
 import { Network, authHeaders, authToken, serverUrl, type NetPlayer } from './net/Network.ts';
 import { StonePanel } from './ui/StonePanel.ts';
 import { EditorPanel } from './ui/EditorPanel.ts';
@@ -46,6 +46,7 @@ import type { TreeKind } from './game/Trees.ts';
 import { underFactor } from './game/UnderAtmosphere.ts';
 import { Hud } from './ui/Hud.ts';
 import type { MinimapPlayer } from './ui/Minimap.ts';
+import { RaidBanner } from './ui/RaidBanner.ts';
 import { ShopUI } from './ui/ShopUI.ts';
 import { SettingsMenu } from './ui/SettingsMenu.ts';
 import { sound } from './game/Sound.ts';
@@ -232,7 +233,7 @@ const [mageTemplate, archerTemplate, matreusTemplate] = await Promise.all([
 ]);
 const templateFor = (playerClass: string) =>
   (playerClass === 'vanguard' ? matreusTemplate : playerClass === 'tracker' ? archerTemplate : null) ?? mageTemplate;
-const remotes = new RemotePlayers(scene, templateFor);
+const remotes = new RemotePlayers(scene, templateFor, inWorld);
 const creatures = new RemoteCreatures(scene);
 const pickups = new RemotePickups(scene);
 const net = new Network();
@@ -334,7 +335,7 @@ const editorPanel = new EditorPanel((choice) => {
 });
 // Camada 1: o mapa não tem tipo de chão, mas a pintura (cor do chão e água) vale lá também.
 editorPanel.setPaintAvailable(!!level.heightmap?.surface || openAir);
-if (inWorld) editorPanel.setBlocked(WORLD_BLOCKED_TOOLS);
+if (inWorld) editorPanel.setBlocked(WORLD_BLOCKED_TOOLS, true);
 const toolbar = new Toolbar((tool) => {
   player.setTool(tool === 'axe' || tool === 'pick' || tool === 'hammer' ? tool : null);
   canvas.focus();
@@ -441,6 +442,7 @@ let idleAngle = 0;
 let nearMerchant = false;
 let shopOpen = false;
 
+const raidBanner = new RaidBanner();
 const shop = new ShopUI(
   (itemKey) => net.sendTrade(itemKey, 'buy', 1),
   (itemKey) => net.sendTrade(itemKey, 'sell', 1),
@@ -453,6 +455,8 @@ const shop = new ShopUI(
   },
   (action, layerId) => (action === 'buy' ? net.buyWorld() : net.enterWorld(layerId)),
   (input) => net.sendWorldGuest(input),
+  (op) => net.sendWorldDefense(op),
+  (layerId) => net.invadeWorld(layerId),
 );
 
 engine.runRenderLoop(() => {
@@ -865,6 +869,7 @@ async function enterLayer(
       hud.addKill(
         world?.owner === name ? 'Este mundo é seu: F2 abre o modo construtor.' : 'Você pode construir aqui: F2.',
       );
+    net.onRaid((e) => raidBanner.render(e));
     net.onWorldChanged(() => void pullWorld(name, playerClass));
     // O que foi construído enquanto a página carregava (ou a conexão caiu).
     void pullWorld(name, playerClass);
@@ -907,7 +912,7 @@ async function enterLayer(
         yaw: p.yaw,
         alive: p.alive,
         isSelf: id === net.sessionId,
-        ally: selfParty !== '' && p.partyId === selfParty && id !== net.sessionId,
+        ally: !!self && id !== net.sessionId && isAllyOf(self, p, inWorld),
       });
     });
     hud.updateMinimap(minimapPlayers);

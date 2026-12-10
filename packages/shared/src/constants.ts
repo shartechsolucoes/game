@@ -129,8 +129,16 @@ export const CREATURE_KINDS = [
   'chifre-cintilante',
   'golem-magma-chibi',
 ] as const;
-export type CreatureKind = (typeof CREATURE_KINDS)[number];
+/** Defesas dos mundos dos jogadores: usam o sistema de criaturas, mas só atacam invasores (ver world.ts). */
+export const DEFENSE_KINDS = ['guarda', 'torre'] as const;
+export type DefenseKind = (typeof DEFENSE_KINDS)[number];
+export function isDefenseKind(kind: unknown): kind is DefenseKind {
+  return kind === 'guarda' || kind === 'torre';
+}
+export type CreatureKind = (typeof CREATURE_KINDS)[number] | DefenseKind;
 export const CREATURE_LABELS: Record<CreatureKind, string> = {
+  guarda: 'Guarda',
+  torre: 'Torre de defesa',
   'monge-ancestral': 'Monge ancestral',
   'guardiao-muda': 'Guardião da muda',
   'gatinho-brasa': 'Gatinho de brasa',
@@ -150,13 +158,15 @@ export const CREATURE_LABELS: Record<CreatureKind, string> = {
   'filhote-ametista': 'Filhote de ametista',
 };
 export function isCreatureKind(kind: unknown): kind is CreatureKind {
-  return typeof kind === 'string' && (CREATURE_KINDS as readonly string[]).includes(kind);
+  return isDefenseKind(kind) || (typeof kind === 'string' && (CREATURE_KINDS as readonly string[]).includes(kind));
 }
 /**
  * Corpo de cada monstro na escala 1 (m): altura do modelo desenhado e raio medido nele (cauda e pontas de fora). O
  * cliente desenha com esta altura e o servidor confere os acertos com o mesmo corpo. Monstro novo: meça o modelo.
  */
 export const CREATURE_BODY: Record<CreatureKind, { height: number; radius: number }> = {
+  guarda: { height: 2.4, radius: 0.8 },
+  torre: { height: 5, radius: 1.3 },
   'golem-cristal': { height: 1.9, radius: 1.1 },
   'golem-pedra': { height: 2.2, radius: 0.9 },
   'aranha-gelo': { height: 1.3, radius: 0.7 },
@@ -200,12 +210,44 @@ export interface CreatureStats {
   attackRange: number;
   attackCooldownMs: number;
   comportamento?: CreatureBehavior;
+  /** Campo de visão (m); sem ele, CREATURE_SIGHT_RANGE. */
+  sight?: number;
+  /** Atira de longe: precisa de linha livre até o alvo. */
+  ranged?: boolean;
+  /** Tempo até voltar depois de derrubada; sem ele, CREATURE_RESPAWN_MS. */
+  respawnMs?: number;
 }
+
+/** Fichas das defesas. Os golpes dos jogadores não têm recarga (uns 160 por clique): por isso tanta vida. */
+export const DEFENSE_STATS: Record<DefenseKind, CreatureStats> = {
+  guarda: {
+    maxHp: 2500,
+    damage: 85,
+    speed: 4,
+    attackRange: 2.2,
+    attackCooldownMs: 1300,
+    comportamento: 'agressivo',
+    sight: 16,
+    respawnMs: 600_000,
+  },
+  torre: {
+    maxHp: 3500,
+    damage: 45,
+    speed: 0,
+    attackRange: 24,
+    attackCooldownMs: 1400,
+    comportamento: 'agressivo',
+    sight: 24,
+    ranged: true,
+    respawnMs: 600_000,
+  },
+};
 import { CREATURE_STATS } from './parametros-jogo.ts';
 export { CREATURE_STATS };
 /** Ficha do monstro (tipo desconhecido usa a do primeiro). */
 export function creatureStats(kind: string | undefined): CreatureStats {
-  return CREATURE_STATS[isCreatureKind(kind) ? kind : CREATURE_KINDS[0]];
+  if (isDefenseKind(kind)) return DEFENSE_STATS[kind];
+  return (CREATURE_STATS as Record<string, CreatureStats>)[isCreatureKind(kind) ? kind : CREATURE_KINDS[0]];
 }
 /** Sem apanhar por este tempo, a criatura desiste e volta para casa. */
 export const CREATURE_LEASH_MS = 8000;

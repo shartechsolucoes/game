@@ -9,6 +9,7 @@ import {
   type QuestState,
   type SpellDef,
   type XpState,
+  isWorldLayer,
 } from '@ambar/shared';
 import { Compass } from './Compass.ts';
 import { DayClock } from './DayClock.ts';
@@ -73,7 +74,7 @@ export class Hud {
     this.layerId = layerId;
     this.minimap = new Minimap($('minimap'), level, layerId);
     new DayClock($('day-clock'));
-    this.compass = new Compass($('compass'), level);
+    this.compass = new Compass($('compass'), level, isWorldLayer(layerId));
     const canvas = $('worldmap-canvas') as HTMLCanvasElement;
     /** Ponto do mouse no canvas do mapa (o canvas tem resolução própria). */
     const toCanvas = (e: MouseEvent) => {

@@ -1,4 +1,4 @@
-import { portalLabel, type LevelLayout } from '@ambar/shared';
+import { WORLD_VAULT, portalLabel, type LevelLayout } from '@ambar/shared';
 
 /** Graus visíveis de ponta a ponta da faixa. */
 const SPAN_DEG = 180;
@@ -33,7 +33,7 @@ export class Compass {
   private quest: Target;
   private questOn = false;
 
-  constructor(root: HTMLElement, level: LevelLayout) {
+  constructor(root: HTMLElement, level: LevelLayout, inWorld = false) {
     this.strip = root.querySelector('.compass-strip') as HTMLElement;
     this.heading = root.querySelector('.compass-heading') as HTMLElement;
     for (let deg = 0; deg < 360; deg += 15) {
@@ -51,6 +51,7 @@ export class Compass {
       this.marks.push({ el, deg });
     }
     for (const p of level.portals) this.addTarget('portal', p.x, p.z, portalLabel(p.targetLayer));
+    if (inWorld) this.addTarget('merchant', WORLD_VAULT.x, WORLD_VAULT.z, 'Cofre');
     for (const r of level.rooms) if (r.feature === 'merchant') this.addTarget('merchant', r.x, r.z, 'Mercador');
     this.quest = this.addTarget('quest', 0, 0, 'Missão');
     this.targets.pop();

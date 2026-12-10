@@ -324,6 +324,7 @@ export class Editor {
     private level: LevelLayout,
     private onStatus: (text: string) => void,
   ) {
+    if (isWorldLayer(layerId)) this.creatureKind = 'guarda';
     this.portalTarget = PORTAL_LAYERS.find((l) => l !== layerId) ?? 1;
     this.stone = new StoneTools(scene, level, onStatus);
     this.cursor = MeshBuilder.CreateSphere('editor-cursor', { diameter: 0.4 }, scene);
@@ -1019,6 +1020,8 @@ export class Editor {
       return root;
     }
     if (tool === 'creature') {
+      // Num mundo de jogador o servidor põe a defesa na hora: um desenho aqui ficaria por cima dela.
+      if (!ghost && isWorldLayer(this.layerId)) return root;
       // Ponto onde o monstro nasce: o modelo parado (meio transparente) e um anel vermelho no chão. O monstro de
       // verdade quem cria é o servidor, e ele sai andando a partir daqui.
       const model = new MeshyCreature(this.scene, `editor-creature-${x}-${z}`, creatureSpec(extra.kind));
@@ -1855,7 +1858,9 @@ export class Editor {
       kind: i.kind,
     }));
     // Cavernas das nascentes (só a Camada 1 tem a lista) e a colisão dos objetos: a mesma conta do servidor.
-    if (this.level.springCaves) {
+    const world = isWorldLayer(this.layerId);
+    if (world) this.level.solids = propColliders(this.level.props);
+    if (!world && this.level.springCaves) {
       const caves = springCaves(this.level.surfacePaint);
       if (JSON.stringify(caves) !== JSON.stringify(this.level.springCaves)) {
         this.level.springCaves = caves;
@@ -2015,6 +2020,27 @@ export class Editor {
     }
   }
 
+  /** O servidor recusou o item que já estava na tela: tira, para ninguém ver o que não existe. */
+  private dropRefused(tool: EditorTool, item: Partial<PlacedItem>) {
+    let k = this.items.length - 1;
+    while (
+      k >= 0 &&
+      !(
+        this.items[k].tool === tool &&
+        this.items[k].x === item.x &&
+        this.items[k].z === item.z &&
+        this.items[k].y === item.y
+      )
+    )
+      k--;
+    if (k < 0) return;
+    const [it] = this.items.splice(k, 1);
+    it.mesh?.dispose();
+    if (this.selected === it) this.selected = null;
+    this.syncLevel();
+    if (tool === 'dig') this.regrow([it]);
+  }
+
   /** Espera o modelo do item ficar pronto (até 8 s; sem ele, o item aparece como marcador). */
   private async modelReady(tool: EditorTool, it: Partial<PlacedItem> & { x: number; z: number }) {
     const key = tool === 'prop' ? it.kind : MODEL_TOOLS.includes(tool) ? tool : undefined;
@@ -2143,6 +2169,7 @@ export class Editor {
           // Só 503 (banco fora) vale tentar de novo; recusa (sem permissão, pedido inválido) não muda tentando.
           if (res.status !== 503) {
             const why = (await res.json().catch(() => null)) as { error?: string } | null;
+            if (op === 'add' && !batch) this.dropRefused(tool, item);
             this.onStatus(why?.error ?? 'Erro ao salvar no banco.');
             return;
           }

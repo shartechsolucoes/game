@@ -1230,7 +1230,7 @@ export function buildWorld(layerId: number): LevelLayout {
     })),
     ...editorExtras(custom),
     pickups: [],
-    creatures: undefined,
+    creatures: mapCreatures(custom), // só as defesas (guardas e torres)
     terrain: [],
     lavaPools: [],
     rooms: [],

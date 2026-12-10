@@ -58,6 +58,10 @@ export class Creatures {
     private players: MapLike<PlayerState>,
     /** Aplica dano a um jogador (a sala cuida de morte e avisos). */
     private damagePlayer: (playerId: string, amount: number, attacker: string) => void,
+    /** Quem pode virar alvo (nos mundos de jogadores, só o invasor). */
+    private isTarget: (p: PlayerState) => boolean = () => true,
+    /** Tiro de longe: devolve se a linha até o alvo está livre (e mostra o disparo). */
+    private shoot: (c: CreatureState, target: PlayerState) => boolean = () => true,
   ) {}
 
   /** Apaga todos os monstros e cria de novo (o editor mudou a lista desta camada). */
@@ -133,7 +137,7 @@ export class Creatures {
   /** Empurra a criatura `dist` metros para longe de (fromX, fromZ), respeitando paredes e pedras. */
   knockback(id: string, fromX: number, fromZ: number, dist: number) {
     const c = this.creatures.get(id);
-    if (!c?.alive) return;
+    if (!c?.alive || creatureStats(c.kind).speed === 0) return;
     const dx = c.x - fromX;
     const dz = c.z - fromZ;
     const d = Math.hypot(dx, dz) || 1;
@@ -150,7 +154,7 @@ export class Creatures {
       c.alive = false;
       c.aggro = false;
       b.targetId = null;
-      b.respawnAt = now + CREATURE_RESPAWN_MS;
+      b.respawnAt = now + (creatureStats(c.kind).respawnMs ?? CREATURE_RESPAWN_MS);
       return true;
     }
     // Passivo: apanha mas nunca revida.
@@ -179,9 +183,9 @@ export class Creatures {
       const comportamento = creatureStats(c.kind).comportamento ?? 'reage';
       if (comportamento === 'agressivo') {
         let perto: string | null = null;
-        let menor = CREATURE_SIGHT_RANGE;
+        let menor = creatureStats(c.kind).sight ?? CREATURE_SIGHT_RANGE;
         this.players.forEach((p, pid) => {
-          if (!p.alive) return;
+          if (!p.alive || !this.isTarget(p)) return;
           const d = Math.hypot(p.x - c.x, p.z - c.z);
           if (d <= menor) {
             menor = d;
@@ -208,11 +212,13 @@ export class Creatures {
         const dx = target.x - c.x;
         const dz = target.z - c.z;
         const dist = Math.hypot(dx, dz);
-        c.yaw = Math.atan2(dx, dz);
-        if (dist > creatureStats(c.kind).attackRange * 0.8) {
+        const still = creatureStats(c.kind).speed === 0;
+        if (!still) c.yaw = Math.atan2(dx, dz);
+        if (!still && dist > creatureStats(c.kind).attackRange * 0.8) {
           this.moveToward(c, target.x, target.z, creatureStats(c.kind).speed * dt);
         }
         if (dist <= creatureStats(c.kind).attackRange && now >= b.nextAttackAt) {
+          if (creatureStats(c.kind).ranged && !this.shoot(c, target)) return;
           b.nextAttackAt = now + creatureStats(c.kind).attackCooldownMs;
           c.attackedAt = now;
           this.damagePlayer(b.targetId, creatureStats(c.kind).damage, 'creature');
@@ -220,6 +226,7 @@ export class Creatures {
         return;
       }
 
+      if (creatureStats(c.kind).speed === 0) return;
       // Sem alvo: passeia perto de casa, devagar.
       if (now >= b.nextWanderAt) {
         const a = Math.random() * Math.PI * 2;

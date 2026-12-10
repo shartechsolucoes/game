@@ -88,7 +88,12 @@ import {
   parseAttack,
   parseInput,
   parseShopTrade,
+  parseWorldDefense,
   parseWorldGuest,
+  RAID_RADIUS,
+  RAID_STEAL_MS,
+  WORLD_VAULT,
+  type RaidEvent,
   parseTeleport,
   solidSpans,
   parseSpell,
@@ -135,6 +140,7 @@ import {
   getCatalog,
   getInventory,
   getShopState,
+  listRaidTargets,
   buyWorld,
   getWorldOf,
   loadPosition,
@@ -143,12 +149,20 @@ import {
 } from '../db.ts';
 import {
   canEnterWorld,
+  changeDefense,
+  defenseOf,
+  endInvasion,
   ensureWorld,
+  invaderArrived,
+  invaderOf,
+  invasionMsLeft,
   inviteGuest,
   onWorldEvent,
   removeGuest,
   setGuestBuild,
+  startInvasion,
   worldGuests,
+  type RaidOutcome,
   type WorldEvent,
 } from '../worlds.ts';
 import { isAdmin, verifyToken } from '../auth.ts';
@@ -159,6 +173,7 @@ import { Pickups } from '../Pickups.ts';
 /** Envio da água simulada: o que mudou a cada WATER_SYNC_SECONDS e tudo a cada WATER_FULL_SYNC_SECONDS (s). */
 const WATER_SYNC_SECONDS = 0.25;
 const WATER_FULL_SYNC_SECONDS = 4;
+import type { CreatureState } from '../schema/CreatureState.ts';
 import { LayerState } from '../schema/LayerState.ts';
 import { PlayerState } from '../schema/PlayerState.ts';
 
@@ -237,6 +252,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
 
   private stopParties?: () => void;
   private stopWorlds?: () => void;
+  /** Há quanto tempo (ms) o invasor está junto do cofre. */
+  private stealMs = 0;
+  private raidSentAt = 0;
 
   onDispose() {
     if (this.waterSim) {
@@ -313,7 +331,10 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       this.level.portals = fresh.portals;
       this.pickups.sync(fresh.pickups ?? []);
       // Monstros escolhidos no editor: recria todos com a lista nova.
+      // Só quando a lista mudou: refazer a cada pedra posta curaria todos eles.
+      const same = JSON.stringify(this.level.creatures) === JSON.stringify(fresh.creatures);
       this.level.creatures = fresh.creatures;
+      if (same) return;
       if (this.creatures) this.creatures.respawnAll();
       else if (fresh.creatures?.length) this.startCreatures();
     });
@@ -361,6 +382,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     this.onMessage(MSG.WorldBuy, (client) => void this.handleWorldBuy(client));
     this.onMessage(MSG.WorldEnter, (client, raw) => void this.handleWorldEnter(client, raw));
     this.onMessage(MSG.WorldGuest, (client, raw) => void this.handleWorldGuest(client, raw));
+    this.onMessage(MSG.WorldDefense, (client, raw) => void this.handleWorldDefense(client, raw));
+    this.onMessage(MSG.WorldInvade, (client, raw) => void this.handleWorldInvade(client, raw));
     this.onMessage(MSG.Teleport, (client, raw) => this.handleTeleport(client, raw));
   }
 
@@ -484,6 +507,11 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }
 
     player.partyId = parties.partyOf(player.name);
+    if (isWorldLayer(this.state.layerId) && invaderOf(this.state.layerId) === player.name) {
+      player.invader = true;
+      this.stealMs = 0;
+      invaderArrived(this.state.layerId);
+    }
     this.state.players.set(client.sessionId, player);
     this.runtime.set(client.sessionId, {
       budget: 0,
@@ -559,6 +587,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   onLeave(client: Client, code?: number) {
     const player = this.state.players.get(client.sessionId);
     if (player) this.persistPosition(client.sessionId, player);
+    if (player?.invader) void this.finishRaid(client.sessionId, 'left');
     this.state.players.delete(client.sessionId);
     this.runtime.delete(client.sessionId);
     console.log(
@@ -615,6 +644,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     this.pickups.update(now);
     this.updateProjectiles(dt, now);
     this.updateWater(dt);
+    if (isWorldLayer(this.state.layerId)) this.updateRaid(deltaMs, now);
 
     this.state.players.forEach((player, id) => {
       const rt = this.runtime.get(id);
@@ -917,6 +947,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (aId === bId) return false;
     const a = this.state.players.get(aId);
     const b = this.state.players.get(bId);
+    // Num mundo de jogador há dois lados: quem mora (dono e amigos) e o invasor. A equipe não conta.
+    if (isWorldLayer(this.state.layerId)) return !!a && !!b && a.invader === b.invader;
     return !!a && !!b && a.partyId !== '' && a.partyId === b.partyId;
   }
 
@@ -1186,8 +1218,10 @@ export class LayerRoom extends Room<{ state: LayerState }> {
         Math.hypot(p.x - c.x, p.y - (c.y + this.creatureBody(c).height / 2), p.z - c.z) <= THROW_BLAST_RADIUS;
       if (direct?.id === cid && direct.creature) {
         this.hurtCreature(cid, THROW_DAMAGE, p.owner);
-        this.questProgress(p.owner, 'rockHits');
-        this.grantXp(p.owner, XP_REWARDS.rockHit, 'rockHit');
+        if (!isWorldLayer(this.state.layerId)) {
+          this.questProgress(p.owner, 'rockHits');
+          this.grantXp(p.owner, XP_REWARDS.rockHit, 'rockHit');
+        }
       } else if (near) this.hurtCreature(cid, THROW_DAMAGE / 2, p.owner);
     });
     this.broadcast(MSG.ProjImpact, { id: p.id, x: p.x, y: p.y, z: p.z, hit: direct !== null });
@@ -1195,13 +1229,42 @@ export class LayerRoom extends Room<{ state: LayerState }> {
 
   /** Liga os monstros desta sala (os do editor, ou os sorteados). */
   private startCreatures() {
-    this.creatures = new Creatures(this.level, this.state.creatures, this.state.players, (id, dmg, by) =>
-      this.applyDamage(id, dmg, by),
+    const world = isWorldLayer(this.state.layerId);
+    this.creatures = new Creatures(
+      this.level,
+      this.state.creatures,
+      this.state.players,
+      (id, dmg, by) => this.applyDamage(id, dmg, world ? 'defense' : by),
+      (p) => !world || p.invader,
+      (c, p) => this.towerShot(c, p),
     );
     this.creatures.spawn();
   }
 
+  /** Tiro da torre no jogador: falso se há rocha, parede ou árvore no caminho. */
+  private towerShot(c: CreatureState, p: PlayerState): boolean {
+    const from = { x: c.x, y: c.y + this.creatureBody(c).height * 0.9, z: c.z };
+    const to = { x: p.x, y: p.y + bodyHeight(p) * 0.6, z: p.z };
+    const d = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) || 1;
+    const dir = { x: (to.x - from.x) / d, y: (to.y - from.y) / d, z: (to.z - from.z) / d };
+    if (raySceneHit(this.level, from, dir, d) !== null) return false;
+    this.broadcast(MSG.SpellFx, {
+      spell: 'spark',
+      casterId: '',
+      ox: from.x,
+      oy: from.y,
+      oz: from.z,
+      ex: to.x,
+      ey: to.y,
+      ez: to.z,
+    } satisfies SpellFxEvent);
+    return true;
+  }
+
   private hurtCreature(creatureId: string, amount: number, attackerId: string) {
+    const world = isWorldLayer(this.state.layerId);
+    // Defesas do mundo: só o invasor as fere.
+    if (world && !this.state.players.get(attackerId)?.invader) return;
     const c = this.state.creatures.get(creatureId);
     const wasAlive = !!c?.alive;
     const killed = this.creatures?.hurt(creatureId, amount, attackerId, Date.now()) ?? false;
@@ -1216,7 +1279,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       });
     }
     // Quem deu o golpe final ganha a XP e o progresso de caça.
-    if (killed && this.state.players.has(attackerId)) {
+    // Nos mundos não: duas contas combinadas fariam XP sem fim.
+    if (killed && !world && this.state.players.has(attackerId)) {
       this.questProgress(attackerId, 'creatureKills');
       this.grantXp(attackerId, XP_REWARDS.creature, 'creature');
     }
@@ -1406,14 +1470,21 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       target.alive = false;
       target.respawnAt = now + RESPAWN_MS;
       const attacker = this.state.players.get(attackerId);
-      if (attacker && attackerId !== targetId) {
+      if (attacker && attackerId !== targetId && !isWorldLayer(this.state.layerId)) {
         this.questProgress(attackerId, 'playerKills');
         this.grantXp(attackerId, XP_REWARDS.player, 'player');
       }
       this.broadcast(MSG.Kill, {
         killerId: attackerId,
         killerName:
-          attacker?.name ?? (attackerId === 'lava' ? 'A lava' : attackerId === 'creature' ? 'Uma criatura' : '?'),
+          attacker?.name ??
+          (attackerId === 'lava'
+            ? 'A lava'
+            : attackerId === 'creature'
+              ? 'Uma criatura'
+              : attackerId === 'defense'
+                ? 'Uma defesa'
+                : '?'),
         victimId: targetId,
         victimName: target.name,
       } satisfies KillEvent);
@@ -1446,6 +1517,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     client.send(MSG.ShopState, {
       ...state,
       guests: state.world ? worldGuests(state.world.layerId) : [],
+      defense: state.world ? defenseOf(state.world.layerId) : null,
+      targets: await listRaidTargets(playerName).catch(() => []),
       catalog: getCatalog(),
       error,
     } satisfies ShopState);
@@ -1496,6 +1569,100 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }
     rt.guestBusy = false;
     await this.sendShop(client, player.name, error ?? undefined);
+  }
+
+  private async handleWorldDefense(client: Client, raw: unknown) {
+    const player = this.state.players.get(client.sessionId);
+    const rt = this.runtime.get(client.sessionId);
+    const op = parseWorldDefense(raw);
+    if (!player?.alive || !rt?.worldLayer || !op || rt.guestBusy) return;
+    if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
+    rt.guestBusy = true;
+    let error: string | null;
+    try {
+      await ensureWorld(rt.worldLayer);
+      error = await changeDefense(rt.worldLayer, op);
+    } catch (err) {
+      console.error('[mundos] falha nas defesas', err);
+      error = 'Não deu para fazer isso agora. Tente de novo.';
+    }
+    rt.guestBusy = false;
+    await this.sendShop(client, player.name, error ?? undefined);
+  }
+
+  private async handleWorldInvade(client: Client, raw: unknown) {
+    const player = this.state.players.get(client.sessionId);
+    const rt = this.runtime.get(client.sessionId);
+    if (!player?.alive || !rt || rt.portalSent) return;
+    if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
+    const target = Number((raw as { layerId?: unknown } | null)?.layerId);
+    const world = await ensureWorld(target).catch(() => null);
+    if (rt.portalSent) return;
+    const error = world ? startInvasion(target, player.name) : 'Esse mundo não existe.';
+    if (error) return this.sendShop(client, player.name, error);
+    rt.portalSent = true;
+    client.send(MSG.LayerChange, { targetLayer: target } satisfies LayerChangeEvent);
+  }
+
+  /** Invasão neste mundo: tempo, roubo do cofre, morte do invasor e o aviso para todos (2 vezes por segundo). */
+  private updateRaid(deltaMs: number, now: number) {
+    let found: [string, PlayerState] | undefined;
+    this.state.players.forEach((p, id) => {
+      if (p.invader) found = [id, p];
+    });
+    if (!found) return;
+    const [id, p] = found;
+    const rt = this.runtime.get(id);
+    if (!rt || rt.portalSent) return;
+    // A vez dele já acabou (ex.: a conexão antiga da mesma conta caiu depois desta): sai.
+    if (invaderOf(this.state.layerId) !== p.name) return this.expel(id, 1000);
+    const left = invasionMsLeft(this.state.layerId);
+    if (!p.alive) return void this.finishRaid(id, 'killed');
+    if (left <= 0) return void this.finishRaid(id, 'timeout');
+    const near = Math.hypot(p.x - WORLD_VAULT.x, p.z - WORLD_VAULT.z) <= RAID_RADIUS;
+    this.stealMs = near ? this.stealMs + deltaMs : 0;
+    if (this.stealMs >= RAID_STEAL_MS) return void this.finishRaid(id, 'robbed');
+    if (now < this.raidSentAt + 500) return;
+    this.raidSentAt = now;
+    const progress = this.stealMs / RAID_STEAL_MS;
+    for (const c of this.clients)
+      c.send(MSG.Raid, { invader: p.name, you: c.sessionId === id, msLeft: left, progress } satisfies RaidEvent);
+  }
+
+  private async finishRaid(id: string, outcome: RaidOutcome) {
+    const name = this.state.players.get(id)?.name ?? '?';
+    this.expel(id, outcome === 'killed' ? 3000 : 2500);
+    this.stealMs = 0;
+    const stolen = await endInvasion(this.state.layerId, outcome);
+    if (stolen === null) return;
+    const how = {
+      robbed: `${name} roubou ${stolen} pepitas do cofre.`,
+      killed: `${name} foi derrotado. O cofre está salvo!`,
+      left: `${name} fugiu. O cofre está salvo!`,
+      timeout: `O tempo de ${name} acabou. O cofre está salvo!`,
+    }[outcome];
+    const yours = {
+      robbed: `Você roubou ${stolen} pepitas! Voltando para a ilha...`,
+      killed: 'Você foi derrotado. Voltando para a ilha...',
+      left: '',
+      timeout: 'O tempo acabou. Voltando para a ilha...',
+    }[outcome];
+    for (const c of this.clients)
+      c.send(MSG.Raid, { invader: null, text: c.sessionId === id ? yours : how } satisfies RaidEvent);
+    // Guardas e torres voltam inteiros para a próxima.
+    this.creatures?.respawnAll();
+  }
+
+  /** Manda o jogador de volta para a ilha; se o cliente não for, a conexão cai. */
+  private expel(id: string, delayMs: number) {
+    const rt = this.runtime.get(id);
+    const client = this.clientOf(id);
+    if (!rt || !client || rt.portalSent) return;
+    rt.portalSent = true;
+    this.clock.setTimeout(() => client.send(MSG.LayerChange, { targetLayer: 1 } satisfies LayerChangeEvent), delayMs);
+    this.clock.setTimeout(() => {
+      if (this.runtime.has(id)) client.leave(UNINVITED_CODE);
+    }, delayMs + 6000);
   }
 
   private onWorldEvent(e: WorldEvent) {

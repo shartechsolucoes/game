@@ -13,11 +13,13 @@ import { CREATURE_BODY, type CreatureKind } from '@ambar/shared';
 import type { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
 
 /** Jeito de andar de cada criatura do Meshy (o modelo é uma peça só, então o movimento é do corpo inteiro). */
-type Gait = 'heavy' | 'scuttle' | 'hop' | 'lizard';
+type Gait = 'still' | 'heavy' | 'scuttle' | 'hop' | 'lizard';
 
 interface CreatureSpec {
   /** Arquivo em public/assets/meshy (1 m de altura, base no chão). */
   file: CreatureKind;
+  /** Modelo, quando não tem o nome do tipo (defesas usam modelos que já existem). */
+  model?: string;
   /** Altura no jogo (m): a de CREATURE_BODY (shared), que o servidor usa nos acertos. */
   height: number;
   gait: Gait;
@@ -29,6 +31,8 @@ interface CreatureSpec {
 
 /** Criaturas do jogo, todas geradas no Meshy. O id da criatura escolhe uma delas (RemoteCreatures.ts). */
 const SPECS: Omit<CreatureSpec, 'height'>[] = [
+  { file: 'guarda', model: 'guardiao-pedra-brasa', gait: 'heavy' },
+  { file: 'torre', model: 'gerados/torre', gait: 'still' },
   { file: 'golem-cristal', gait: 'heavy' },
   { file: 'golem-pedra', gait: 'heavy' },
   { file: 'aranha-gelo', gait: 'scuttle' },
@@ -49,9 +53,11 @@ const SPECS: Omit<CreatureSpec, 'height'>[] = [
 ];
 export const MESHY_CREATURES: CreatureSpec[] = SPECS.map((s) => ({ ...s, height: CREATURE_BODY[s.file].height }));
 
+const FALLBACK = MESHY_CREATURES.find((s) => s.file === 'golem-cristal')!;
+
 /** Ficha do monstro de um tipo (CREATURE_KINDS); tipo desconhecido usa o primeiro. */
 export function creatureSpec(kind: string | undefined): CreatureSpec {
-  return MESHY_CREATURES.find((s) => s.file === kind) ?? MESHY_CREATURES[0];
+  return MESHY_CREATURES.find((s) => s.file === kind) ?? FALLBACK;
 }
 
 /** Além desta distância (m) da câmera, a animação do GLB para: cada cópia com esqueleto custa CPU a cada quadro. */
@@ -157,7 +163,7 @@ export class MeshyCreature {
       );
       return;
     }
-    void loadTemplate(scene, spec.file).then(
+    void loadTemplate(scene, spec.model ?? spec.file).then(
       (meshes) => {
         if (this.root.isDisposed()) return;
         for (const m of meshes) m.createInstance(`${name}-${m.name}`).parent = this.body;
@@ -192,6 +198,7 @@ export class MeshyCreature {
       g.speedRatio = this.smooth < 0.1 ? 0 : Math.min(1.5, Math.max(0.35, this.smooth / 2.4));
       return;
     }
+    if (this.spec.gait === 'still') return;
     const moving = Math.min(1, speed / 3);
     const gait = this.spec.gait;
     this.phase += dt * (gait === 'scuttle' ? 6 + speed * 4 : gait === 'hop' ? 4 + speed * 3 : 2 + speed * 2.2);

@@ -9,9 +9,12 @@ import {
   SUBTERRA_LAYER,
   SUBTERRA_ORIGIN,
   WORLD_LAYER_BASE,
+  VAULT_MIN_RAID,
   WORLD_PRICE,
+  vaultAt,
   type ItemKey,
   type LayerCustomData,
+  type RaidTarget,
   type ShopCatalogItem,
   type WorldInfo,
 } from '@ambar/shared';
@@ -148,6 +151,20 @@ export async function initDatabase(): Promise<void> {
         can_build TINYINT(1) NOT NULL DEFAULT 0,
         PRIMARY KEY (world_id, guest),
         KEY by_guest (guest)
+      )
+    `);
+
+    // Cofre, defesas compradas e escudo de cada mundo (tempos em ms).
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_world_raid (
+        world_id INT PRIMARY KEY,
+        is_open TINYINT(1) NOT NULL DEFAULT 0,
+        guards INT NOT NULL DEFAULT 0,
+        towers INT NOT NULL DEFAULT 0,
+        vault INT NOT NULL DEFAULT 0,
+        vault_at BIGINT NOT NULL DEFAULT 0,
+        shield_until BIGINT NOT NULL DEFAULT 0,
+        last_raid VARCHAR(200) NOT NULL DEFAULT ''
       )
     `);
 
@@ -380,6 +397,117 @@ export async function deleteWorldGuest(layerId: number, guest: string): Promise<
     layerId - WORLD_LAYER_BASE,
     guest,
   ]);
+}
+
+export interface WorldRaidRow {
+  open: boolean;
+  guarda: number;
+  torre: number;
+  vault: number;
+  at: number;
+  shieldUntil: number;
+  lastRaid: string;
+}
+const raidRow = (r: RowDataPacket): WorldRaidRow => ({
+  open: r.is_open === 1,
+  guarda: r.guards as number,
+  torre: r.towers as number,
+  vault: r.vault as number,
+  at: Number(r.vault_at),
+  shieldUntil: Number(r.shield_until),
+  lastRaid: r.last_raid as string,
+});
+
+/**
+ * Muda o cofre e as defesas de um mundo numa transação só. `change` recebe a linha já com o rendimento até agora e
+ * devolve a nova, quanto entra (ou sai, negativo) na carteira de `player`, ou um erro (nada muda).
+ */
+export async function changeWorldRaid(
+  layerId: number,
+  player: string,
+  change: (row: WorldRaidRow, now: number) => { row: WorldRaidRow; pepitas: number; log?: string } | { error: string },
+): Promise<{ row: WorldRaidRow; pepitas: number } | { error: string }> {
+  if (!pool) throw new Error('Banco indisponível');
+  const id = layerId - WORLD_LAYER_BASE;
+  await ensureWallet(player);
+  await pool.query('INSERT IGNORE INTO player_world_raid (world_id) VALUES (?)', [id]);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM player_world_raid WHERE world_id = ? FOR UPDATE', [
+      id,
+    ]);
+    const now = Date.now();
+    const before = raidRow(rows[0]);
+    const result = change({ ...before, ...vaultAt(before, now) }, now);
+    if ('error' in result) {
+      await conn.rollback();
+      return result;
+    }
+    const { row, pepitas, log } = result;
+    if (pepitas !== 0) {
+      const [res] = await conn.query<import('mysql2/promise').ResultSetHeader>(
+        'UPDATE player_wallet SET pepitas = pepitas + ? WHERE player_name = ? AND pepitas + ? >= 0',
+        [pepitas, player, pepitas],
+      );
+      if (res.affectedRows !== 1) {
+        await conn.rollback();
+        return { error: 'Pepitas insuficientes.' };
+      }
+      await conn.query(
+        'INSERT INTO trade_log (player_name, item_key, kind, quantity, pepitas_delta) VALUES (?, ?, ?, 1, ?)',
+        [player, log ?? 'vault', pepitas < 0 ? 'buy' : 'sell', pepitas],
+      );
+    }
+    await conn.query(
+      `UPDATE player_world_raid SET is_open = ?, guards = ?, towers = ?, vault = ?, vault_at = ?, shield_until = ?,
+       last_raid = ? WHERE world_id = ?`,
+      [
+        row.open ? 1 : 0,
+        row.guarda,
+        row.torre,
+        row.vault,
+        Math.round(row.at),
+        Math.round(row.shieldUntil),
+        row.lastRaid.slice(0, 200),
+        id,
+      ],
+    );
+    await conn.commit();
+    return { row, pepitas };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+/** Cofre e defesas de um mundo. Lança erro se o banco está fora. */
+export async function loadWorldRaid(layerId: number): Promise<WorldRaidRow> {
+  if (!pool) throw new Error('Banco indisponível');
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT * FROM player_world_raid WHERE world_id = ?', [
+    layerId - WORLD_LAYER_BASE,
+  ]);
+  return rows[0]
+    ? raidRow(rows[0])
+    : { open: false, guarda: 0, torre: 0, vault: 0, at: 0, shieldUntil: 0, lastRaid: '' };
+}
+
+/** Alguns mundos abertos, sorteados, que o jogador pode invadir (nem o dele, nem os de amigos que o convidaram). */
+export async function listRaidTargets(playerName: string): Promise<RaidTarget[]> {
+  if (!pool) return [];
+  const now = Date.now();
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT w.id, w.owner, w.name, r.* FROM player_world_raid r JOIN player_world w ON w.id = r.world_id
+     LEFT JOIN player_world_guest g ON g.world_id = w.id AND g.guest = ?
+     WHERE r.is_open = 1 AND r.shield_until < ? AND w.owner <> ? AND g.guest IS NULL ORDER BY RAND() LIMIT 40`,
+    [playerName, now, playerName],
+  );
+  return rows
+    .map((r) => ({ ...worldInfo(r), vault: vaultAt(raidRow(r), now).vault }))
+    .filter((t) => t.vault >= VAULT_MIN_RAID)
+    .slice(0, 12);
 }
 
 /** Compra o mundo do jogador (um por conta) numa transação só: cobra e cria, ou não faz nada. */

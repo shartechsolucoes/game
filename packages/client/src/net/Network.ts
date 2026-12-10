@@ -21,6 +21,8 @@ import {
   type TreeSyncEvent,
   type WaterSyncEvent,
   type ShopState,
+  type RaidEvent,
+  type WorldDefenseOp,
   type WorldGuestInput,
   type SpellFxEvent,
   type WalletState,
@@ -51,6 +53,8 @@ export interface NetPlayer {
   spell3ReadyAt: number;
   spell4ReadyAt: number;
   partyId: string;
+  /** Está invadindo este mundo. */
+  invader: boolean;
 }
 
 /** Estado de uma criatura do mapa como chega do servidor. */
@@ -178,6 +182,18 @@ export class Network {
 
   sendWorldGuest(input: WorldGuestInput) {
     this.room?.send(MSG.WorldGuest, input);
+  }
+
+  sendWorldDefense(op: WorldDefenseOp) {
+    this.room?.send(MSG.WorldDefense, { op });
+  }
+
+  invadeWorld(layerId: number) {
+    this.room?.send(MSG.WorldInvade, { layerId });
+  }
+
+  onRaid(cb: (e: RaidEvent) => void) {
+    this.room?.onMessage(MSG.Raid, cb);
   }
 
   onWorldChanged(cb: () => void) {

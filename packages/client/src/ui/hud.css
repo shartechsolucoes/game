@@ -1138,7 +1138,7 @@ body {
   border-radius: 6px;
   background: rgba(255, 208, 99, 0.08);
 }
-.shop-world .shop-buy:disabled {
+.shop-panel button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -2121,4 +2121,55 @@ body.editing .spell-bar {
 }
 .editor-trail-opts output {
   min-width: 38px;
+}
+
+/* Invasão de um mundo */
+.raid-banner {
+  position: absolute;
+  left: 50%;
+  top: 92px;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 300px;
+  padding: 10px 22px 12px;
+  text-align: center;
+  pointer-events: none;
+}
+.raid-banner[hidden] {
+  display: none;
+}
+.raid-banner strong {
+  font-size: 18px;
+  color: #ff9d7a;
+}
+.raid-banner.over strong {
+  color: #ffd27a;
+}
+.raid-banner span {
+  font-size: 14px;
+  color: var(--v-text);
+}
+.raid-bar {
+  width: 100%;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.5);
+}
+.raid-bar[hidden] {
+  display: none;
+}
+.raid-bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, #c8802a, #ffd27a);
+  transition: width 0.5s linear;
+}
+#shop-defenses {
+  margin-top: 8px;
 }

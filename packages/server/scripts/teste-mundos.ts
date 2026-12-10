@@ -1,111 +1,22 @@
 // Teste dos mundos dos jogadores, com o servidor rodando (SERVER_URL) e o mesmo banco: o mercador recusa quem não tem
 // pepitas, cobra uma vez só, o portal leva ao mundo, o dono constrói e o outro jogador não entra nem constrói.
 // Cria duas contas de teste (Dono… e Vizinho…) no banco. Rode com: npx tsx scripts/teste-mundos.ts
-import { config } from 'dotenv';
-import { fileURLToPath } from 'node:url';
-import { Client, type Room } from '@colyseus/sdk';
-import {
-  LAYER_ROOM,
-  MERCHANT_SPOT,
-  MSG,
-  OWN_WORLD_PORTAL,
-  WORLD_EXIT_PORTAL,
-  WORLD_PRICE,
-  type LayerChangeEvent,
-  type ShopState,
-} from '@ambar/shared';
+import { MERCHANT_SPOT, MSG, OWN_WORLD_PORTAL, WORLD_EXIT_PORTAL, WORLD_PRICE } from '@ambar/shared';
 import { addPepitas, initDatabase } from '../src/db.ts';
-
-config({ path: fileURLToPath(new URL('../../../.env', import.meta.url)), quiet: true });
-const URL_ = process.env.SERVER_URL ?? 'http://127.0.0.1:2567';
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let fails = 0;
-const check = (name: string, ok: boolean, detail: unknown = '') => {
-  if (!ok) fails++;
-  console.log(`${ok ? 'OK   ' : 'FALHA'} ${name}${detail === '' ? '' : ` (${String(detail)})`}`);
-};
-
-async function account(prefix: string) {
-  const username = `${prefix}${Date.now().toString(36).slice(-7)}`;
-  const res = await fetch(`${URL_}/api/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password: `teste-${Math.random().toString(36).slice(2)}` }),
-  });
-  return (await res.json()) as { name: string; token: string };
-}
-type Account = Awaited<ReturnType<typeof account>>;
-
-interface Session {
-  room: Room;
-  shop?: ShopState;
-  change?: LayerChangeEvent;
-  notices: string[];
-  changed: number;
-  left?: number;
-}
-async function join(a: Account, layerId: unknown, fromLayer?: number): Promise<Session> {
-  const room = await new Client(URL_).joinOrCreate(LAYER_ROOM, {
-    name: a.name,
-    token: a.token,
-    layerId,
-    playerClass: 'vanguard',
-    fromLayer,
-  });
-  const s: Session = { room, notices: [], changed: 0 };
-  room.onLeave((code) => (s.left = code));
-  room.onMessage('*', (type, msg) => {
-    if (type === MSG.ShopState) s.shop = msg as ShopState;
-    if (type === MSG.LayerChange) s.change = msg as LayerChangeEvent;
-    if (type === MSG.WorldChanged) s.changed++;
-    if (type === MSG.Notice) s.notices.push((msg as { text: string }).text);
-  });
-  await sleep(700);
-  return s;
-}
-interface Me {
-  x: number;
-  y: number;
-  z: number;
-}
-const me = (s: Session) =>
-  (s.room.state as unknown as { players: Map<string, Me> }).players.get(s.room.sessionId) as Me;
-
-let seq = 1;
-/** Anda até `reach` m do ponto. Devolve a distância final. */
-async function walkTo(s: Session, to: { x: number; z: number }, reach: number): Promise<number> {
-  let d = Infinity;
-  for (let n = 0; n < 1200; n++) {
-    const p = me(s);
-    d = Math.hypot(to.x - p.x, to.z - p.z);
-    if (d <= reach || s.change) break;
-    const yaw = Math.atan2(to.x - p.x, to.z - p.z);
-    s.room.send(MSG.Input, { seq: seq++, forward: 1, right: 0, jump: false, sprint: false, yaw, pitch: 0, dt: 1 / 60 });
-    await sleep(16);
-  }
-  return d;
-}
-async function ask(s: Session, msg: string, body: object = {}): Promise<ShopState | undefined> {
-  s.shop = undefined;
-  s.room.send(msg, body);
-  for (let n = 0; n < 40 && !s.shop; n++) await sleep(50);
-  return s.shop as ShopState | undefined;
-}
-const item = (a: Account, layerId: number, body: object) =>
-  fetch(`${URL_}/dev/layer-item/${layerId}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${a.token}` },
-    body: JSON.stringify(body),
-  }).then((r) => r.status);
-const refused = async (a: Account, layerId: unknown) => {
-  try {
-    const s = await join(a, layerId);
-    await s.room.leave();
-    return false;
-  } catch {
-    return true;
-  }
-};
+import {
+  URL_,
+  account,
+  ask,
+  check,
+  finish,
+  item,
+  join,
+  me,
+  refused,
+  sleep,
+  walkTo,
+  type Account,
+} from './mundos-util.ts';
 
 await initDatabase();
 const owner = await account('Dono');
@@ -238,5 +149,4 @@ check('tirado da lista, sai do mundo', v.left === 4100, v.left);
 check('e não entra nem constrói mais', (await refused(other, world)) && (await item(other, world, rock)) === 403);
 await s.room.leave();
 
-console.log(fails ? `${fails} falha(s).` : 'Tudo certo.');
-process.exit(fails ? 1 : 0);
+finish();
