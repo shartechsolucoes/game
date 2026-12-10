@@ -59,7 +59,9 @@ if (edited) {
   createEditedProps(scene, layout, () => 1e4);
   refreshTrails(scene, layout);
 }
-cam.position.y = groundHeight(layout, x, z) + Number(params.get('alt') ?? 1.6);
+cam.position.y = params.has('y')
+  ? Number(params.get('y'))
+  : groundHeight(layout, x, z) + Number(params.get('alt') ?? 1.6);
 cam.rotation.y = Number(params.get('yaw') ?? 0);
 cam.rotation.x = Number(params.get('pitch') ?? -0.1);
 (window as unknown as { cam: UniversalCamera }).cam = cam;

@@ -26,7 +26,7 @@ import {
 import { Character, type CharacterTemplate, type OneShot } from './CharacterModel.ts';
 import type { HeldTool } from './HeldTools.ts';
 import { sound, type Surface } from './Sound.ts';
-import { biomeAt, waterSurfaceAt } from '@ambar/shared';
+import { biomeAt, isUnderground, waterSurfaceAt } from '@ambar/shared';
 import type { NetPlayer } from '../net/Network.ts';
 
 /** Passo fixo da simulação local (s). 60 inputs/s, abaixo do limite do servidor. */
@@ -227,7 +227,8 @@ export class PlayerController {
   private playMoveSounds(input: PlayerInput) {
     const s = this.state;
     const water = waterSurfaceAt(this.level, s.x, s.z);
-    const inWater = water !== undefined && water > s.y + 0.15; // só com o pé de fato na água
+    const under = isUnderground(this.level, s.x, s.z, s.y);
+    const inWater = !under && water !== undefined && water > s.y + 0.15; // só com o pé de fato na água
     if (s.landed) {
       this.stepDist = 0;
       return;
@@ -239,7 +240,7 @@ export class PlayerController {
     this.stepDist = 0;
     let surface: Surface;
     if (inWater) surface = 'water';
-    else if (this.level.heightmap?.ceilingData) surface = 'rock';
+    else if (under || this.level.heightmap?.ceilingData) surface = 'rock';
     else {
       const b = biomeAt(s.x, s.z);
       surface = b === 'neve' ? 'snow' : b === 'deserto' ? 'sand' : b === 'vulcao' ? 'rock' : 'ground';

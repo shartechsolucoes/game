@@ -17,6 +17,10 @@ import {
 
 const level: LevelLayout = buildLayout(SUBTERRA_LAYER);
 const hm = level.heightmap!;
+// --ilha: os mesmos caminhos, com a física da ilha e a Subterra embaixo dela.
+const island = process.argv.includes('--ilha') ? buildLayout(1, { deferRelief: true }) : undefined;
+const off = island?.under ?? { x: 0, y: 0, z: 0 };
+const solidAt = (x: number, y: number, z: number) => pointSolid(island ?? level, x + off.x, y + off.y, z + off.z);
 const N = hm.cols;
 const DT = 1 / 60;
 const only = process.argv.includes('--salao') ? process.argv[process.argv.indexOf('--salao') + 1] : undefined;
@@ -39,8 +43,8 @@ check(
   Number.isFinite(g0) && c0 - g0 > 5,
   `chão ${g0.toFixed(2)} m, teto ${c0.toFixed(2)} m`,
 );
-check('rocha acima do teto do salão', pointSolid(level, 0, c0 + 1, 0), `y ${(c0 + 1).toFixed(1)}`);
-check('borda do mapa é rocha', pointSolid(level, 298, 0, 0) && pointSolid(level, 298, 20, 0), 'x = 298');
+check('rocha acima do teto do salão', solidAt(0, c0 + 1, 0), `y ${(c0 + 1).toFixed(1)}`);
+if (!island) check('borda do mapa é rocha', solidAt(298, 0, 0) && solidAt(298, 20, 0), 'x = 298');
 {
   const s: MoveState = { x: 0, y: g0 + 0.5, z: 0, vy: 0, grounded: false, yaw: 0, pitch: 0 };
   for (let f = 0; f < 120; f++) step(s, 0, 0, false);
@@ -142,7 +146,13 @@ function path(from: number, to: number): number[] | null {
 
 function step(s: MoveState, yaw: number, forward: number, jump: boolean) {
   const t = performance.now();
-  applyInput(s, { seq: calls, forward, right: 0, jump, sprint: true, yaw, pitch: 0, dt: DT }, DT, level);
+  s.x += off.x;
+  s.y += off.y;
+  s.z += off.z;
+  applyInput(s, { seq: calls, forward, right: 0, jump, sprint: true, yaw, pitch: 0, dt: DT }, DT, island ?? level);
+  s.x -= off.x;
+  s.y -= off.y;
+  s.z -= off.z;
   spent += performance.now() - t;
   calls++;
 }
@@ -178,7 +188,7 @@ function follow(s: MoveState, route: number[], label: string): boolean {
     step(s, yaw, 1, still > 60 && still % 40 === 0);
     if (!Number.isFinite(s.x + s.y + s.z + s.vy)) break;
     if (s.landed) worstFall = Math.max(worstFall, fallDamage(s.landed));
-    if (pointSolid(level, s.x, s.y + 0.9, s.z)) insideRock++;
+    if (solidAt(s.x, s.y + 0.9, s.z)) insideRock++;
   }
   check(
     label,

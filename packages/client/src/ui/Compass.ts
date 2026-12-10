@@ -99,6 +99,6 @@ export class Compass {
       t.dist.textContent = `${Math.round(Math.hypot(t.x - x, t.z - z))} m`;
     }
     const h = Math.round(((deg % 360) + 360) % 360) % 360;
-    this.heading.textContent = `${LABELS[Math.round(h / 45) % 8]} ${h}°`;
+    this.heading.textContent = `${LABELS[Math.round(h / 45) % 8]} · ${String(h).padStart(3, '0')}°`;
   }
 }

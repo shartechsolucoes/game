@@ -76,7 +76,7 @@ const combat = new CombatFeedback(
   camera,
   layout,
   { enemies: bodies, creatures: () => [] },
-  { cave: false, splash: (x, z, p) => water.splashAt(x, z, p) },
+  { cave: () => 0, splash: (x, z, p) => water.splashAt(x, z, p) },
 );
 const effects = new Effects(scene, layout, combat.fx);
 const spells = new SpellEffects(scene, combat.fx);

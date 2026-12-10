@@ -159,6 +159,8 @@ export class DayClock {
     const c = skyClock();
     this.root.hidden = !c.active;
     if (!c.active) return;
+    // Sol ou lua no mostrador (hud-pedra.css).
+    this.root.dataset.noite = c.sunY < 0 ? '1' : '0';
 
     // Cor do céu do mostrador pela altura do sol.
     const day = smooth(-0.16, 0.12, c.sunY);

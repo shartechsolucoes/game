@@ -10,6 +10,7 @@ import {
   TUNNEL_HEIGHT,
   TUNNEL_LENGTH,
 } from './constants.ts';
+import { SUBTERRA_TOP } from './subterra.ts';
 import { cliffColumn, cliffRockAt, cliffReach, cliffSpan, type CliffColumn } from './cliffRocks.ts';
 import { riverBedDepth } from './water.ts';
 import type { LevelLayout, TunnelModule } from './level.ts';
@@ -90,6 +91,29 @@ export function ceilingHeight(level: LevelLayout, x: number, z: number): number 
   if (!hm?.ceilingData) return Infinity;
   const c = heightmapAt(hm, x, z, hm.ceilingData);
   return Number.isNaN(c) ? Infinity : c;
+}
+
+/**
+ * Vão da Subterra na coluna (x,z) do mapa da ilha: chão `lo` e teto `hi` (m). Com hi <= lo a coluna é rocha maciça
+ * ali. Null fora da Subterra ou em mapa sem ela.
+ */
+export function underVoid(level: LevelLayout, x: number, z: number): Span | null {
+  const u = level.under;
+  if (!u) return null;
+  const lx = x - u.x;
+  const lz = z - u.z;
+  const m = u.map;
+  if (lx < m.minX || lz < m.minZ || lx > m.minX + (m.cols - 1) * m.cell || lz > m.minZ + (m.rows - 1) * m.cell)
+    return null;
+  return { lo: u.y + heightmapAt(m, lx, lz), hi: u.y + heightmapAt(m, lx, lz, m.ceilingData!) };
+}
+
+/**
+ * Verdadeiro para quem está na altura da Subterra, com rocha da ilha por cima: ali não valem o mar, os rios nem a lava
+ * da superfície, que são perguntados só por (x,z).
+ */
+export function isUnderground(level: LevelLayout, x: number, z: number, y: number): boolean {
+  return !!level.under && y < SUBTERRA_TOP && y < groundHeight(level, x, z) - 2;
 }
 
 /** Água parada do mar e dos vales cheios (ver seaWater), calculada uma vez por relevo. */
@@ -526,6 +550,7 @@ export function isBlockedGround(level: LevelLayout, x: number, z: number, feetY?
   const hm = level.heightmap;
   // Sem mar, o terreno não bloqueia (encostas íngremes e o teto de rocha já são paredes, ver movement.ts).
   if (!hm || level.seaLevel === undefined) return false;
+  if (feetY !== undefined && isUnderground(level, x, z, feetY)) return false;
   const i = Math.floor((x - hm.minX) / hm.cell);
   const j = Math.floor((z - hm.minZ) / hm.cell);
   if (i < 0 || j < 0 || i >= hm.cols - 1 || j >= hm.rows - 1) return true;
@@ -1153,6 +1178,8 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
   const g = groundHeight(level, x, z);
   // Com teto (camada subterrânea), também é rocha acima da base dele.
   let f = Math.max(g - y, y - ceilingHeight(level, x, z));
+  const v = underVoid(level, x, z);
+  if (v) f = Math.min(f, Math.max(v.lo - y, y - v.hi));
   const col = cliffColumnAt(level, x, z);
   if (col && Math.abs(f) < cliffReach(col)) f = cliffRockAt(level, col, x, y, z, f);
   const shapes = shapesAt(level, x, z);
@@ -1171,6 +1198,8 @@ export function volumeField(level: LevelLayout, x: number, y: number, z: number)
  */
 function touchesColumn(level: LevelLayout, x: number, z: number): boolean {
   if (ceilingHeight(level, x, z) < Infinity) return true;
+  const v = underVoid(level, x, z);
+  if (v && v.hi > v.lo) return true;
   if (cliffColumnAt(level, x, z)) return true;
   for (const s of shapesAt(level, x, z)) if (shapeHalf(s, x, z) > 0) return true;
   return false;
@@ -1181,7 +1210,10 @@ export function solidSpans(level: LevelLayout, x: number, z: number): Span[] {
   const g = groundHeight(level, x, z);
   const c = ceilingHeight(level, x, z);
   const col = cliffColumnAt(level, x, z);
-  return editSpans(shapesAt(level, x, z), x, z, g, c, col ? cliffBaseSpansCached(level, col, x, z, g) : undefined);
+  let base = col ? cliffBaseSpansCached(level, col, x, z, g) : undefined;
+  const v = underVoid(level, x, z);
+  if (v && v.hi > v.lo) base = subtractSpan(base ?? baseSpans(g, c), v.lo, v.hi);
+  return editSpans(shapesAt(level, x, z), x, z, g, c, base);
 }
 
 /** Passo (m) da amostragem das lajes dos paredões na coluna. */

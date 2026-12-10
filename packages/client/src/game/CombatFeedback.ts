@@ -64,9 +64,12 @@ export class CombatFeedback {
     private camera: UniversalCamera,
     private level: LevelLayout,
     private sources: Sources,
-    opts: { cave: boolean; splash?: (x: number, z: number, power: number) => void },
+    opts: { cave: () => number; splash?: (x: number, z: number, power: number) => void },
   ) {
-    const light = opts.cave ? () => 0.45 : () => 0.22 + 0.78 * skyState().daylight;
+    const light = () => {
+      const open = 0.22 + 0.78 * skyState().daylight;
+      return open + (0.45 - open) * opts.cave();
+    };
     this.fx = new CombatFx(scene, level, light, opts.splash);
   }
 

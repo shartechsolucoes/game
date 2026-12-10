@@ -10,6 +10,7 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { paintedTexture, waveNormalTexture } from './PaintedTextures.ts';
 import { createGrassField } from './GrassField.ts';
+import { createUnderAtmosphere } from './UnderAtmosphere.ts';
 import {
   setFarTerrainCut,
   setTerrainBiomes,
@@ -39,6 +40,10 @@ import { caveMaterial, caveVertexColor } from './CaveMaterial.ts';
 import {
   caveOffset,
   ceilingHeight,
+  DESCENT_GROUP,
+  SUBTERRA_ORIGIN,
+  SUBTERRA_TOP,
+  isUnderground,
   portalClearance,
   portalFloor,
   LAYER_CEILING,
@@ -307,6 +312,8 @@ const VOXEL_VIEW = 160;
 /** Raio dos voxels na Subterra: a névoa da caverna esconde tudo além disso, e não há malha de longe. */
 const CAVE_VOXEL_VIEW = 90;
 let voxelView = VOXEL_VIEW;
+/** Distância (m) da caverna em que a descida e as galerias embaixo dela já são montadas. */
+const UNDER_NEAR_CAVE = 70;
 /** Pedaço já montado só sai além deste raio: folga para não montar e desmontar quem anda na beira. */
 const voxelKeep = () => voxelView + 2 * VOXEL_CHUNK;
 /** A câmera precisa andar isto (m) para a lista de pedaços em volta dela ser refeita. */
@@ -314,7 +321,66 @@ const VOXEL_STREAM_STEP = 4;
 /** Layout e pinceladas atuais (de rebuildLevel1Terrain): os pedaços que entram no raio ao andar usam estes. */
 let voxelLayout: LevelLayout | undefined;
 let voxelShapes: EditShape[] = [];
-let streamAt: { x: number; z: number } | undefined;
+/**
+ * Subterra embaixo da ilha: os mesmos voxels num segundo conjunto de pedaços (chave "cx,cz,u"), com um layout próprio
+ * em que a rocha é maciça fora das galerias. Separado da superfície para cada pedaço não ter 100 m de altura.
+ */
+let underLayout: LevelLayout | undefined;
+let underShapes: EditShape[] = [];
+/** Emenda entre a sala da caverna (malha da superfície) e a descida (malha da Subterra): um corte reto no túnel. */
+interface SeamCut {
+  x: number;
+  y: number;
+  z: number;
+  dx: number;
+  dz: number;
+}
+let seam: SeamCut | undefined;
+/** Pincelada da descida em que fica a emenda, e quantas cada malha passa dela (as tampas são cortadas no plano). */
+const SEAM_AT = 6;
+const SEAM_OVERLAP = 5;
+const SEAM_REACH = 12;
+const isUnderKey = (key: string) => key.endsWith(',u');
+
+/** Monta o layout das galerias no sistema da ilha (a grade da Subterra deslocada) e reparte as pinceladas. */
+function setUnderTerrain(layout: LevelLayout): void {
+  const u = layout.under;
+  if (!u) {
+    underLayout = undefined;
+    seam = undefined;
+    return;
+  }
+  if (!underHeights || underHeights.source !== u.map) {
+    const lift = (v: ArrayLike<number>) => Float32Array.from(v, (h) => h + u.y * 100);
+    underHeights = { source: u.map, floor: lift(u.map.data), ceiling: lift(u.map.ceilingData!) };
+  }
+  underLayout = {
+    radius: layout.radius,
+    openCells: layout.openCells,
+    rocks: [],
+    pillars: [],
+    mushrooms: [],
+    lavaPools: [],
+    rooms: [],
+    portals: [],
+    heightmap: {
+      ...u.map,
+      minX: u.map.minX + u.x,
+      minZ: u.map.minZ + u.z,
+      data: underHeights.floor as unknown as number[],
+      ceilingData: underHeights.ceiling,
+    },
+  };
+  const descent = (layout.fixedDug ?? []).filter((d) => d.group === DESCENT_GROUP);
+  underShapes = editShapes({
+    fixedDug: descent.slice(SEAM_AT - SEAM_OVERLAP),
+    dug: layout.dug?.filter((d) => (d.y ?? 0) < SUBTERRA_TOP),
+  });
+  const p = descent[SEAM_AT];
+  seam = p && { x: p.x, y: p.y ?? 0, z: p.z, dx: -Math.sin(p.yaw ?? 0), dz: -Math.cos(p.yaw ?? 0) };
+}
+let underHeights: { source: object; floor: Float32Array; ceiling: Float32Array } | undefined;
+let streamAt: { x: number; y: number; z: number } | undefined;
 
 /**
  * Terreno de voxels (como o do Roblox) no mapa inteiro: o volume "rocha = abaixo do relevo e fora das pinceladas"
@@ -328,9 +394,19 @@ function createVoxelTerrain(scene: Scene, layout: LevelLayout): void {
   voxelView = layout.heightmap?.ceilingData ? CAVE_VOXEL_VIEW : VOXEL_VIEW;
   // O corpo das pontes de pedra é desenhado como modelo (StoneBridge.ts); os pisos (Aplainar) continuam nos voxels,
   // porque nas pontas eles cortam e enchem o chão de verdade. As pontes de madeira (caixas) são só o modelo.
+  setUnderTerrain(layout);
+  const descent = (layout.fixedDug ?? []).filter((d) => d.group === DESCENT_GROUP);
   voxelShapes = editShapes({
-    fixedDug: layout.fixedDug,
-    dug: layout.dug?.filter((d) => d.kind !== 'box' && !(isBridgeGroup(d.group) && d.kind === 'add')),
+    fixedDug: [
+      ...(layout.fixedDug ?? []).filter((d) => d.group !== DESCENT_GROUP),
+      ...descent.slice(0, SEAM_AT + SEAM_OVERLAP),
+    ],
+    dug: layout.dug?.filter(
+      (d) =>
+        !(layout.under && (d.y ?? 0) < SUBTERRA_TOP) &&
+        d.kind !== 'box' &&
+        !(isBridgeGroup(d.group) && d.kind === 'add'),
+    ),
   });
   if (!voxelObserved.has(scene)) {
     voxelObserved.add(scene);
@@ -343,11 +419,12 @@ function createVoxelTerrain(scene: Scene, layout: LevelLayout): void {
 }
 
 /** Pedido de montagem de um pedaço: as pinceladas que o tocam e a assinatura (muda quando o pedaço precisa sair de novo). */
-function chunkJob(layout: LevelLayout, cx: number, cz: number) {
+function chunkJob(surface: LevelLayout, cx: number, cz: number, under = false) {
+  const layout = under ? underLayout! : surface;
   const x0 = cx * VOXEL_CHUNK;
   const z0 = cz * VOXEL_CHUNK;
   const pad = 2 * VOXEL;
-  const touch = voxelShapes.filter(
+  const touch = (under ? underShapes : voxelShapes).filter(
     (s) =>
       s.x + s.radius * DIG_EXTENT >= x0 - pad &&
       s.x - s.radius * DIG_EXTENT <= x0 + VOXEL_CHUNK + pad &&
@@ -367,8 +444,9 @@ function streamVoxels(scene: Scene, force: boolean): void {
   const hm = layout?.heightmap;
   const cam = scene.activeCamera?.globalPosition;
   if (!layout || !hm || !cam) return;
-  if (!force && streamAt && Math.hypot(cam.x - streamAt.x, cam.z - streamAt.z) < VOXEL_STREAM_STEP) return;
-  streamAt = { x: cam.x, z: cam.z };
+  if (!force && streamAt && Math.hypot(cam.x - streamAt.x, cam.y - streamAt.y, cam.z - streamAt.z) < VOXEL_STREAM_STEP)
+    return;
+  streamAt = { x: cam.x, y: cam.y, z: cam.z };
   const maxX = hm.minX + (hm.cols - 1) * hm.cell;
   const maxZ = hm.minZ + (hm.rows - 1) * hm.cell;
   const centerDist = (cx: number, cz: number) =>
@@ -378,13 +456,25 @@ function streamVoxels(scene: Scene, force: boolean): void {
   const cx1 = Math.min(Math.ceil(maxX / VOXEL_CHUNK) - 1, Math.floor((cam.x + voxelView) / VOXEL_CHUNK));
   const cz0 = Math.max(Math.floor(hm.minZ / VOXEL_CHUNK), Math.floor((cam.z - voxelView) / VOXEL_CHUNK));
   const cz1 = Math.min(Math.ceil(maxZ / VOXEL_CHUNK) - 1, Math.floor((cam.z + voxelView) / VOXEL_CHUNK));
+  // Lá embaixo não entram pedaços novos da superfície (os de perto ficam); as galerias só saem perto da caverna ou
+  // com a câmera nelas.
+  const deep = !!underLayout && isUnderground(layout, cam.x, cam.z, cam.y);
   for (let cx = cx0; cx <= cx1; cx++) {
-    for (let cz = cz0; cz <= cz1; cz++) if (centerDist(cx, cz) <= voxelView) want.add(`${cx},${cz}`);
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const d = centerDist(cx, cz);
+      if (!deep && d <= voxelView) want.add(`${cx},${cz}`);
+      if (!underLayout || d > CAVE_VOXEL_VIEW) continue;
+      if (deep || (seam && Math.hypot(cam.x - seam.x, cam.z - seam.z) < UNDER_NEAR_CAVE)) want.add(`${cx},${cz},u`);
+    }
   }
   // Pedaços longe (ou, depois de uma edição, fora do raio: estariam velhos) saem.
   for (const [key, chunk] of voxelChunks) {
     const [cx, cz] = key.split(',').map(Number);
-    const gone = chunk.mesh?.isDisposed() || centerDist(cx, cz) > voxelKeep() || (force && !want.has(key));
+    const gone =
+      chunk.mesh?.isDisposed() ||
+      centerDist(cx, cz) > voxelKeep() ||
+      (isUnderKey(key) && !want.has(key)) ||
+      (force && !want.has(key));
     if (!gone) continue;
     chunk.mesh?.dispose(false, false);
     voxelChunks.delete(key);
@@ -393,7 +483,7 @@ function streamVoxels(scene: Scene, force: boolean): void {
   for (const key of want) {
     if (!force && (voxelChunks.has(key) || voxelQueue.has(key))) continue;
     const [cx, cz] = key.split(',').map(Number);
-    const job = chunkJob(layout, cx, cz);
+    const job = chunkJob(layout, cx, cz, isUnderKey(key));
     if (voxelChunks.get(key)?.sig === job.sig) {
       voxelQueue.delete(key);
       continue;
@@ -458,6 +548,29 @@ function chunkGroundSig(layout: LevelLayout, x0: number, z0: number, pad: number
   for (let j = j0; j <= j1; j++)
     for (let i = i0; i <= i1; i++) sum += data[j * hm.cols + i] + (base ? base[j * hm.cols + i] * 1e-3 : 0);
   return `|${sum}`;
+}
+
+const NO_OFFSET = { x: 0, y: 0, z: 0 };
+
+/**
+ * Tira os triângulos que passam do plano da emenda: a superfície termina nele e a Subterra começa nele. Perto do plano
+ * as duas malhas têm as mesmas pinceladas e a mesma grade, então as beiras coincidem; o que sai são as tampas.
+ */
+function cutAtSeam(indices: number[], positions: number[], s: SeamCut, under: boolean): void {
+  let n = 0;
+  for (let q = 0; q < indices.length; q += 3) {
+    const mid = (c: number) =>
+      (positions[indices[q] * 3 + c] + positions[indices[q + 1] * 3 + c] + positions[indices[q + 2] * 3 + c]) / 3;
+    const dx = mid(0) - s.x;
+    const dz = mid(2) - s.z;
+    const near = Math.abs(mid(1) - s.y) < SEAM_REACH && Math.hypot(dx, dz) < SEAM_REACH;
+    if (near && dx * s.dx + dz * s.dz > 0 !== under) continue;
+    indices[n] = indices[q];
+    indices[n + 1] = indices[q + 1];
+    indices[n + 2] = indices[q + 2];
+    n += 3;
+  }
+  indices.length = n;
 }
 
 /** Monta um pedaço de voxels com origem (x0, z0). Devolve null se não houver superfície nele. */
@@ -686,8 +799,9 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
         positions.push(x, y, z);
         normals.push(nrm[0], nrm[1], nrm[2]);
         if (cave) {
+          const o = layout === underLayout ? SUBTERRA_ORIGIN : NO_OFFSET;
           uvs.push(...rockUv(x, y, z, nrm[0], nrm[1], nrm[2]));
-          colors.push(...caveVertexColor(x, y, z, nrm[0], nrm[1], nrm[2]));
+          colors.push(...caveVertexColor(x - o.x, y - o.y, z - o.z, nrm[0], nrm[1], nrm[2]));
           continue;
         }
         const open = nrm[1] > 0.75 && y > topAt(x, z) - 0.6;
@@ -724,6 +838,7 @@ function buildVoxelChunk(scene: Scene, layout: LevelLayout, x0: number, z0: numb
       }
     }
   }
+  if (seam) cutAtSeam(indices, positions, seam, layout === underLayout);
   if (!indices.length) return null;
   // Triângulo com cantos em ilhas diferentes da textura do GLB esticaria a imagem por cima da borda da ilha (o
   // contorno amarelo aparecia na pedra). Esses ganham vértices próprios, todos com a UV do centro do triângulo.
@@ -987,7 +1102,7 @@ function updateFarTiles(cam: { x: number; z: number }): void {
   // cada pedaço ainda na fila sem malha encolhe o raio até a beira dele.
   let ready = voxelView - VOXEL_CHUNK * Math.SQRT1_2 - VOXEL_STREAM_STEP;
   for (const [key, job] of voxelQueue) {
-    if (voxelChunks.has(key)) continue;
+    if (voxelChunks.has(key) || isUnderKey(key)) continue;
     const dx = Math.max(job.x0 - cam.x, 0, cam.x - job.x0 - VOXEL_CHUNK);
     const dz = Math.max(job.z0 - cam.z, 0, cam.z - job.z0 - VOXEL_CHUNK);
     ready = Math.min(ready, Math.hypot(dx, dz));
@@ -1048,6 +1163,7 @@ export function buildLevel1(scene: Scene): LevelLayout {
   });
   // Ciclo de dia e noite: o céu move o sol e as luas e acerta essas luzes a cada quadro.
   createSky(scene, { ...lights, sunColor, bounce });
+  createUnderAtmosphere(scene, layout, lights);
   // Sombras do sol (e do luar) e raios de sol entre copas e montanhas.
   createSunLighting(scene, lights.sun);
 
@@ -1444,8 +1560,12 @@ export function drawnFloorAt(x: number, z: number, y: number, above = 1): number
   let best: number | undefined;
   // Só o pedaço de voxels sob o ponto e as malhas dos blocos cavados: percorrer a cena toda (~1000 malhas) para
   // cada pé, a cada quadro, pesava.
-  const chunk = voxelChunks.get(`${Math.floor(x / VOXEL_CHUNK)},${Math.floor(z / VOXEL_CHUNK)}`)?.mesh;
-  const candidates = [chunk, ...FLOOR_MESHES.map((n) => level1Scene!.getMeshByName(n))];
+  const at = `${Math.floor(x / VOXEL_CHUNK)},${Math.floor(z / VOXEL_CHUNK)}`;
+  const candidates = [
+    voxelChunks.get(at)?.mesh,
+    voxelChunks.get(`${at},u`)?.mesh,
+    ...FLOOR_MESHES.map((n) => level1Scene!.getMeshByName(n)),
+  ];
   for (const m of candidates) {
     if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible || m.getTotalVertices() === 0) continue;
     const b = m.getBoundingInfo().boundingBox;

@@ -15,8 +15,8 @@ import {
   LAYER1_CUT_WATER_REACH,
 } from './constants.ts';
 import { isPickupKind, isPickupSize } from './pickups.ts';
-import { SUBTERRA, SUBTERRA_LAYER, subterraTerrain } from './subterra.ts';
-import { buildCave, caveAccessDug, caveAccessTrail, cavePortalSpot, caveRoomDug, type CaveLayout } from './cave.ts';
+import { SUBTERRA, SUBTERRA_LAYER, SUBTERRA_ORIGIN, subterraTerrain } from './subterra.ts';
+import { buildCave, caveAccessDug, caveAccessTrail, caveDescentDug, caveRoomDug, type CaveLayout } from './cave.ts';
 import { propColliders, springCaveColliders, springCaves, type SpringCave } from './props.ts';
 import {
   DIG_EXTENT,
@@ -24,7 +24,9 @@ import {
   editedTop,
   waterFloorSpan,
   seaInfo,
+  groundHeight,
   terrainBumpAt,
+  underVoid,
   valleyBeach,
   valleyLakeBed,
   type SeaInfo,
@@ -96,7 +98,17 @@ export interface DugEdit {
   group?: string;
 }
 
+/** Mapa subterrâneo embaixo do relevo: chão e teto por ponto (Subterra), com a origem dele em (x, y, z) do mundo. */
+export interface UnderMap {
+  x: number;
+  y: number;
+  z: number;
+  map: Heightmap;
+}
+
 export interface LevelLayout {
+  /** Galerias embaixo da ilha: um vão a mais em cada coluna de rocha (ver underVoid em terrain.ts). */
+  under?: UnderMap;
   /** Raio máximo da malha a partir do centro — até onde a câmera/chão/teto/minimapa se estendem. */
   radius: number;
   /** Nível do mar (m): o chão abaixo disso é água e bloqueia (ver isBlockedGround). Só a Camada 1 tem mar. */
@@ -270,10 +282,10 @@ export interface PlacedPortal {
 }
 
 /**
- * Camadas que existem hoje: o destino de um portal é uma delas. A 1 é a ilha e a 2 é a Subterra (as antigas Ilhas
- * Suspensas e o Cânion saíram); portais salvos que levavam à 3 são ignorados (resolvePortals).
+ * Camadas que existem hoje: o destino de um portal é uma delas. Só a 1: a Subterra (antiga 2) fica embaixo da ilha, no
+ * mesmo mapa, e o portal fica para trocar de mundo. Portais salvos que levavam a outras são ignorados (resolvePortals).
  */
-export const PORTAL_LAYERS: readonly number[] = [1, SUBTERRA_LAYER];
+export const PORTAL_LAYERS: readonly number[] = [1];
 
 /** Camada válida para entrar: a pedida, se existe, senão a 1 (ex.: jogador que saiu do jogo numa camada removida). */
 export function existingLayer(layerId: unknown): number {
@@ -1022,11 +1034,6 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   const openKey = `${hm.minX},${hm.minZ},${hm.cols},${hm.rows},${hm.cell}`;
   if (layer1OpenCells?.key !== openKey) layer1OpenCells = { key: openKey, cells: mapOpenCells(hm) };
   const openCells = layer1OpenCells.cells;
-  // Portal de fábrica: o fundo da sala da caverna leva à Subterra (quando ela está aberta). Os portais do editor
-  // (custom.portals), se a lista existir, ficam no lugar dos de fábrica.
-  const portals: Portal[] = PORTAL_LAYERS.includes(SUBTERRA_LAYER)
-    ? [{ ...cavePortalSpot(base.cave), radius: PORTAL_RADIUS, targetLayer: SUBTERRA_LAYER }]
-    : [];
   const layout: LevelLayout = {
     radius: Math.hypot(Math.max(Math.abs(hm.minX), Math.abs(maxX)), Math.max(Math.abs(hm.minZ), Math.abs(maxZ))),
     openCells,
@@ -1053,7 +1060,7 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
     lavaMask: true,
     cliffRocks: true,
     rooms: [],
-    portals: resolvePortals(custom, portals),
+    portals: resolvePortals(custom, []), // sem portal de fábrica: a Subterra se alcança a pé
     heightmap: hm,
     seaLevel: hm.seaLevel,
     // Sala da caverna (fixa) + túneis que o editor cavou (ex.: minhoca na parede). Sem repetir a sala.
@@ -1075,6 +1082,20 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
   // Caminho do vale até a boca (cortes fixos), medido no relevo sem as edições do editor. Entra antes da rampa e
   // da sala: na boca as pinceladas da rampa da caverna valem por cima das do caminho.
   layout.fixedDug = [...caveAccessDug({ ...layout, dug: [] }, base.cave), ...layout.fixedDug!];
+  // A Subterra fica embaixo da ilha, na mesma física: um vão a mais na rocha, ligado à sala da caverna pela descida.
+  const o = SUBTERRA_ORIGIN;
+  layout.under = { ...o, map: subterraTerrain() };
+  layout.lavaPools = SUBTERRA.lava.map((p) => ({ x: p.x + o.x, z: p.z + o.z, y: o.y, radius: p.radius, height: 0.5 }));
+  // Coletáveis do gerador: `y` é a altura sobre o relevo (aqui negativa, até o chão da galeria).
+  layout.pickups = [
+    ...(layout.pickups ?? []),
+    ...SUBTERRA.coletaveis.map((p) => {
+      const x = p.x + o.x;
+      const z = p.z + o.z;
+      return { ...p, x, z, y: (underVoid(layout, x, z)?.lo ?? o.y) + p.y - groundHeight(layout, x, z) };
+    }),
+  ];
+  layout.fixedDug.push(...caveDescentDug(base.cave));
   // A trilha de terra desenhada por cima dele (as do editor continuam em custom.trails).
   layout.trails = [...(layout.trails ?? []), ...caveAccessTrail(base.cave)];
   return layout;

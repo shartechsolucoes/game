@@ -11,7 +11,8 @@ import {
   pointSolid,
   portalClearance,
   portalFloor,
-  SUBTERRA_LAYER,
+  PORTAL_RADIUS,
+  caveDescentRoute,
   type LevelLayout,
   type MoveState,
   type Portal,
@@ -77,10 +78,23 @@ function arrive(level: LevelLayout, portal: Portal, label: string): MoveState {
 
 // Camada 1: boca da caverna → rampa → sala → portal.
 const l1 = buildLayout(1);
-const down = l1.portals.find((p) => p.targetLayer === SUBTERRA_LAYER);
 const cave = l1.cave!;
-check('Camada 1 tem o portal para a Subterra', !!down, `${l1.portals.length} portais`);
-if (down) {
+check(
+  'a ilha não tem portal de fábrica: a Subterra se alcança a pé',
+  l1.portals.length === 0,
+  `${l1.portals.length} portais`,
+);
+// O fundo da sala, onde ficava o portal e hoje começa a descida.
+const foot = caveDescentRoute(cave)[0];
+const down: Portal = {
+  x: foot.x,
+  z: foot.z,
+  y: foot.y,
+  yaw: cave.yaw + Math.PI,
+  radius: PORTAL_RADIUS,
+  targetLayer: 0,
+};
+{
   const ux = Math.sin(cave.yaw);
   const uz = Math.cos(cave.yaw);
   // Começa logo depois da boca: do lado de fora o morro é íngreme (o caminho até a boca é outra história).
@@ -125,21 +139,6 @@ if (down) {
   const top: MoveState = { x: cave.x - ux * 0.5, y: 0, z: cave.z - uz * 0.5, vy: 0, grounded: true, yaw: 0, pitch: 0 };
   top.y = groundHeight(l1, top.x, top.z);
   walk(l1, top, [...upway].reverse(), 1, 'Camada 1: desce da boca até o vale');
-}
-
-// Subterra: nascimento → portal de volta.
-const l2 = buildLayout(SUBTERRA_LAYER);
-const up = l2.portals.find((p) => p.targetLayer === 1);
-check('Subterra tem o portal de volta à Camada 1', !!up, `${l2.portals.length} portais`);
-if (up) {
-  console.log(
-    `     portal em (${up.x.toFixed(1)}, ${up.z.toFixed(1)}), chão ${portalFloor(l2, up.x, up.z).toFixed(2)} m, vão ${portalClearance(l2, up.x, up.z).toFixed(1)} m`,
-  );
-  check('Subterra: teto acima do modelo do portal', portalClearance(l2, up.x, up.z) > 4.6, 'modelo de 4,5 m');
-  const s: MoveState = { x: 0, y: groundHeight(l2, 0, 0), z: 0, vy: 0, grounded: true, yaw: 0, pitch: 0 };
-  walk(l2, s, [{ x: up.x, z: up.z }], up.radius, 'Subterra: anda do nascimento até o portal');
-  const back = arrive(l2, up, 'Subterra (vem da Camada 1)');
-  walk(l2, back, [{ x: up.x, z: up.z }], up.radius, 'Subterra: anda de novo até o portal');
 }
 
 console.log(fails ? `\n${fails} falha(s).` : '\nTudo certo.');

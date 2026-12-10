@@ -1,6 +1,7 @@
 import { lockPointer } from './ui/pointerLock.ts';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import './ui/hud.css';
+import './ui/hud-pedra.css';
 import './ui/tela-inicial.css';
 import {
   CLASS_DEFS,
@@ -8,7 +9,6 @@ import {
   PICKUP_INTERACT_RADIUS,
   setLayerCustom,
   existingLayer,
-  SUBTERRA_LAYER,
   isPlayerClass,
   type PlayerClass,
   PLAYER_HEIGHT,
@@ -25,7 +25,6 @@ import { CombatFeedback } from './game/CombatFeedback.ts';
 import { Toolbar } from './ui/Toolbar.ts';
 import { InventoryPanel, type InventoryTab } from './ui/InventoryPanel.ts';
 import { buildLevel1, drawnFloorAt } from './game/Level1.ts';
-import { buildSubterraLevel } from './game/Subterra.ts';
 import { WaterEffects } from './game/WaterEffects.ts';
 import { Footprints } from './game/Footprints.ts';
 import { BiomeParticles } from './game/BiomeParticles.ts';
@@ -40,6 +39,7 @@ import { Network, authHeaders, authToken, serverUrl, type NetPlayer } from './ne
 import { StonePanel } from './ui/StonePanel.ts';
 import { EditorPanel } from './ui/EditorPanel.ts';
 import type { TreeKind } from './game/Trees.ts';
+import { underFactor } from './game/UnderAtmosphere.ts';
 import { Hud } from './ui/Hud.ts';
 import type { MinimapPlayer } from './ui/Minimap.ts';
 import { ShopUI } from './ui/ShopUI.ts';
@@ -186,8 +186,7 @@ try {
 const { engine, scene, camera, backend } = await createGame(canvas);
 console.info(`Gráficos: ${backend}`);
 if (import.meta.env.DEV) (window as unknown as { __scene: unknown }).__scene = scene;
-// A Subterra (fora de PORTAL_LAYERS até a caverna da Camada 1 levar até ela) usa o mesmo terreno com teto de rocha.
-const level = initialLayerId === SUBTERRA_LAYER ? buildSubterraLevel(scene) : buildLevel1(scene);
+const level = buildLevel1(scene);
 if (import.meta.env.DEV) (window as unknown as { __level: unknown }).__level = level;
 // Trilhas de terra do editor (só visual).
 refreshTrails(scene, level);
@@ -221,7 +220,7 @@ const player = new PlayerController(canvas, camera, level, (locked) => hud.setLo
 if (import.meta.env.DEV) (window as unknown as { __player: PlayerController }).__player = player;
 // Em dev, `window.__net.teleport(x, z)` leva o administrador a um ponto (o mesmo do teletransporte pelo mapa).
 if (import.meta.env.DEV) (window as unknown as { __net: Network }).__net = net;
-if (initialLayerId === 1 || initialLayerId === SUBTERRA_LAYER) player.visualFloor = drawnFloorAt; // pés no chão desenhado (só visual)
+if (initialLayerId === 1) player.visualFloor = drawnFloorAt; // pés no chão desenhado (só visual)
 const merchantChamber = level.rooms.find((c) => c.feature === 'merchant');
 
 // Configurações (F10): aplicadas já na tela de entrada e salvas no navegador.
@@ -345,7 +344,7 @@ const combat = new CombatFeedback(
   level,
   { enemies: () => remotes.enemies(), creatures: () => creatures.bodies() },
   {
-    cave: initialLayerId === SUBTERRA_LAYER,
+    cave: () => underFactor(),
     splash: waterEffects ? (x, z, power) => waterEffects.splashAt(x, z, power) : undefined,
   },
 );
@@ -436,7 +435,7 @@ const shop = new ShopUI(
 engine.runRenderLoop(() => {
   // Som ambiente: caverna na Subterra, superfície no resto.
   {
-    const cave = initialLayerId === SUBTERRA_LAYER;
+    const cave = underFactor() > 0.4;
     if (cave !== ambientCave) {
       ambientCave = cave;
       sound.setAmbient(cave ? 'cave' : 'surface');
@@ -830,6 +829,7 @@ async function enterLayer(
         id,
         x: p.x,
         z: p.z,
+        y: p.y,
         yaw: p.yaw,
         alive: p.alive,
         isSelf: id === net.sessionId,

@@ -12,6 +12,8 @@ export interface MinimapPlayer {
   id: string;
   x: number;
   z: number;
+  /** Altura (só do próprio jogador): diz se ele está na ilha ou na Subterra. */
+  y?: number;
   yaw: number;
   alive: boolean;
   isSelf: boolean;

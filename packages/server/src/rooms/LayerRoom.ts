@@ -77,6 +77,7 @@ import {
   groundHeight,
   lavaAt,
   isBlockedGround,
+  isUnderground,
   pointSolid,
   walkFloor,
   waterSurfaceAt,
@@ -344,12 +345,17 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     // pinceladas). O teto da Subterra é uma faixa de rocha "sem fim" (até 10 km): o topo dela não é chão.
     const spans = solidSpans(this.level, target.x, target.z);
     let floor = spans.length ? NaN : groundHeight(this.level, target.x, target.z);
+    // Com altura pedida (ex.: um salão da Subterra), o chão livre mais perto dela; sem altura, o mais alto.
+    const near = Number((raw as { y?: unknown }).y ?? NaN);
     for (let n = spans.length - 1; n >= 0; n--) {
       if (spans[n].hi >= MAX_STAND_Y) continue;
       const above = n + 1 < spans.length ? spans[n + 1].lo : Infinity;
       if (above - spans[n].hi >= PLAYER_HEIGHT) {
-        floor = spans[n].hi;
-        break;
+        if (!Number.isFinite(near)) {
+          floor = spans[n].hi;
+          break;
+        }
+        if (!(Math.abs(floor - near) <= Math.abs(spans[n].hi - near))) floor = spans[n].hi;
       }
     }
     // Coluna toda de rocha (parede da caverna): não há onde pôr o boneco.
@@ -418,7 +424,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       saved.y < MAX_STAND_Y &&
       !isBlockedGround(this.level, saved.x, saved.z, saved.y) &&
       // Parou debaixo d'água funda (ex.: caiu num corte no fundo do lago): volta ao nascimento em vez de ficar preso.
-      !(saved.y < (waterSurfaceAt(this.level, saved.x, saved.z) ?? -Infinity) - SEA_WADE_DEPTH)
+      (isUnderground(this.level, saved.x, saved.z, saved.y) ||
+        !(saved.y < (waterSurfaceAt(this.level, saved.x, saved.z) ?? -Infinity) - SEA_WADE_DEPTH))
     ) {
       player.x = saved.x;
       player.y = saved.y;
@@ -578,9 +585,11 @@ export class LayerRoom extends Room<{ state: LayerState }> {
         player.energy = Math.min(player.maxEnergy, player.energy + ENERGY_REGEN_PER_SEC * dt);
         // Lava da Camada 1: máscara do mapa (lavaAt), só com os pés no chão (até 0,4 m acima do relevo).
         const onLava =
-          this.level.lavaPools.some((pool) => Math.hypot(player.x - pool.x, player.z - pool.z) <= pool.radius) ||
+          (isUnderground(this.level, player.x, player.z, player.y) &&
+            this.level.lavaPools.some((pool) => Math.hypot(player.x - pool.x, player.z - pool.z) <= pool.radius)) ||
           (this.state.layerId === 1 &&
             lavaAt(player.x, player.z) > 0 &&
+            !isUnderground(this.level, player.x, player.z, player.y) &&
             player.y - groundHeight(this.level, player.x, player.z) < 0.4);
         if (onLava) this.applyDamage(id, LAVA_DAMAGE_PER_SEC * dt, 'lava');
       } else if (player.respawnAt > 0 && now >= player.respawnAt) {
@@ -1087,7 +1096,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   }
 
   private projectileBlocked(p: Projectile, ceiling: number): boolean {
-    if (p.y > ceiling || p.y <= groundHeight(this.level, p.x, p.z)) return true;
+    if (p.y > ceiling) return true;
+    // Debaixo do relevo: na caverna, na descida e na Subterra a pedra voa pelo vão e só para na rocha.
+    if (p.y <= groundHeight(this.level, p.x, p.z)) return pointSolid(this.level, p.x, p.y, p.z);
     const [cx, cz] = worldToCell(p.x, p.z);
     if (!this.level.openCells.has(cellKey(cx, cz))) return true;
     const colliders = [...this.level.rocks, ...this.level.pillars, ...(this.level.trees ?? [])];

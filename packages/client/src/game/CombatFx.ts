@@ -10,7 +10,7 @@ import type { Node } from '@babylonjs/core/node';
 import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import type { Scene } from '@babylonjs/core/scene';
-import { biomeAt, groundHeight, walkFloor, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
+import { biomeAt, groundHeight, walkFloor, isUnderground, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
 import { softDotTexture } from './Footprints.ts';
 import { sound } from './Sound.ts';
 
@@ -267,6 +267,7 @@ export class CombatFx {
 
   /** Que chão há no ponto: água, rocha (paredão, caverna, pedra solta), neve, areia, cinza ou terra. */
   surfaceAt(x: number, y: number, z: number): ImpactSurface {
+    if (isUnderground(this.level, x, z, y)) return 'rock';
     const water = waterSurfaceAt(this.level, x, z);
     if (water !== undefined && y <= water + 0.4) return 'water';
     if (this.level.heightmap?.ceilingData) return 'rock';
@@ -284,6 +285,7 @@ export class CombatFx {
 
   /** Chão (ou água) embaixo do ponto. */
   floorBelow(x: number, y: number, z: number): number {
+    if (isUnderground(this.level, x, z, y)) return walkFloor(this.level, x, z, y);
     return Math.max(walkFloor(this.level, x, z, y), waterSurfaceAt(this.level, x, z) ?? -Infinity);
   }
 

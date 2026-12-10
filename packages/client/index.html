@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Âmbar: Arquipélago</title>
+    <title>Oriark: Gênese de Mundos</title>
+    <link rel="icon" type="image/png" href="/assets/marca/icone.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link
       href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Cinzel:wght@600;700&display=swap"
@@ -17,7 +18,13 @@
     <div id="join" class="overlay">
       <form id="join-form" class="emb-home">
         <header class="emb-head">
-          <div class="emb-marca">ÂMBAR <span>Arquipélago</span></div>
+          <img
+            class="emb-marca"
+            src="/assets/marca/oriark.webp"
+            width="571"
+            height="470"
+            alt="Oriark: Gênese de Mundos"
+          />
           <div class="emb-titulo">Jogar</div>
           <div class="emb-user">
             <div id="auth-user" class="emb-conta" hidden>
@@ -31,7 +38,7 @@
         </header>
 
         <div class="emb-sub">
-          Escolha seu personagem e explore as <b>cinco camadas</b> do arquipélago · até 5 jogadores na equipe.
+          Escolha seu personagem e explore a <b>Ilha Esmeralda</b> e a <b>Subterra</b> · até 5 jogadores na equipe.
         </div>
 
         <div class="emb-carwrap">
@@ -135,28 +142,26 @@
 
     <!-- HUD -->
     <div id="hud" hidden>
-      <!-- Topo à esquerda: emblema em losango, nome, vida (vermelha), energia (ciano) e experiência -->
+      <!-- Topo à esquerda: núcleo em hexágono, nome e nível, vida (vermelha), energia (ciano) e experiência -->
       <div class="hud-status">
         <div class="emblem">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 21s-7-4.4-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6c-2.5 4.6-9.5 9-9.5 9z" />
-          </svg>
+          <div class="core-gem"></div>
           <span id="class-badge" hidden>–</span>
           <b id="level-badge" class="level-badge" title="Nível">1</b>
         </div>
         <div class="status-side">
-          <div class="status-name">
-            <strong id="class-name">–</strong> <small>Nível <i id="level-text">1</i></small>
-          </div>
-          <div class="bar hp" title="Vida">
-            <div id="hp-fill" class="fill"></div>
+          <div class="bar-label">
+            <span class="status-name"
+              ><strong id="class-name">–</strong> <small>· Nv <i id="level-text">1</i></small></span
+            >
             <span id="hp-text" class="bar-value"></span>
           </div>
-          <div class="bar energy" title="Energia">
-            <div id="energy-fill" class="fill"></div>
+          <div class="bar hp" title="Vida"><div id="hp-fill" class="fill"></div></div>
+          <div class="bar-label">
+            <span>Energia</span>
             <span id="energy-text" class="bar-value"></span>
           </div>
-          <div class="bar-caption">Energia</div>
+          <div class="bar energy" title="Energia"><div id="energy-fill" class="fill"></div></div>
           <div class="bar xp" title="Experiência">
             <div id="xp-fill" class="fill"></div>
             <span id="xp-text" class="bar-value"></span>

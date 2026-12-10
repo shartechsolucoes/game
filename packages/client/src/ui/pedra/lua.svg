@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -20 40 40" width="80" height="80"><defs>
+<linearGradient id="claro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b99a6"/><stop offset="1" stop-color="#56636f"/></linearGradient>
+<linearGradient id="medio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#64717f"/><stop offset="1" stop-color="#38434f"/></linearGradient>
+<linearGradient id="escuro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#465260"/><stop offset="1" stop-color="#262f3a"/></linearGradient>
+<linearGradient id="noite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#45506a"/><stop offset="1" stop-color="#29324a"/></linearGradient>
+<linearGradient id="barro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7d6f68"/><stop offset="1" stop-color="#594b46"/></linearGradient>
+<linearGradient id="ouro" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3d08f"/><stop offset=".5" stop-color="#c8924a"/><stop offset="1" stop-color="#855624"/></linearGradient>
+<linearGradient id="vidro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3d49"/><stop offset="1" stop-color="#17232d"/></linearGradient>
+<linearGradient id="cristal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b8fbff"/><stop offset=".5" stop-color="#25c9dc"/><stop offset="1" stop-color="#0c7f95"/></linearGradient>
+</defs><path d="M5-12A13 13 0 1 0 12 6 11 11 0 0 1 5-12z" fill="#dfe8ff" stroke="#0b131c" stroke-width="1.5"/><circle cx="10" cy="-9" r="1.300" fill="#bff6ff"/><circle cx="14" cy="-2" r=".9" fill="#bff6ff"/></svg>

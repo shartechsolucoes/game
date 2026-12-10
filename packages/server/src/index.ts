@@ -503,5 +503,5 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 markLag('servidor no ar');
-console.log(`Âmbar: servidor em http://${HOST}:${PORT}`);
+console.log(`Oriark: servidor em http://${HOST}:${PORT}`);
 if (MONITOR_PASSWORD) console.log(`Painel admin: http://${HOST}:${PORT}/monitor`);

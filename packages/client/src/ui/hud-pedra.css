@@ -1,0 +1,579 @@
+/*
+ * Visual do HUD: pedra esculpida, ouro e luz ciano, igual à imagem de referência trazida pelo usuário. As molduras são
+ * SVG geradas por scripts/gerar-hud-pedra.mjs (pasta pedra/). Carregado depois de hud.css, que guarda o comportamento.
+ * --u é 1 px da imagem de referência (1376 × 768): tudo cresce junto com a tela.
+ */
+:root {
+  --u: clamp(0.74px, min(0.0675vw, 0.121vh), 1.4px);
+}
+#hud,
+#hud .inventory {
+  --v-bg: rgba(16, 38, 54, 0.78);
+  --v-bg-strong: rgba(10, 24, 35, 0.9);
+  --v-line: rgba(53, 230, 245, 0.4);
+  --v-line-soft: rgba(53, 230, 245, 0.16);
+  --v-glow: #35e6f5;
+  --v-text: #f2fbff;
+  --v-muted: #9eb6c9;
+  --v-cyan: #35e6f5;
+  --v-red: #ff3b5c;
+  --v-gold: #f5c062;
+}
+
+/* Vida e energia: posições dentro de pedra/vitais.svg (origem em 10, 8) */
+#hud .hud-status {
+  left: calc(10 * var(--u));
+  top: calc(8 * var(--u));
+  width: calc(362 * var(--u));
+  height: calc(122 * var(--u));
+  padding: 0;
+  display: block;
+  background: url('./pedra/vitais.svg') 0 0 / 100% 100% no-repeat;
+}
+#hud .emblem,
+#hud .status-side {
+  display: contents;
+}
+#hud .level-badge {
+  display: none;
+}
+.core-gem {
+  position: absolute;
+  left: calc(46 * var(--u));
+  top: calc(50.5 * var(--u));
+  width: calc(28 * var(--u));
+  height: calc(25 * var(--u));
+  clip-path: polygon(0 0, 22% 12%, 78% 12%, 100% 0, 92% 62%, 50% 100%, 8% 62%);
+  background: radial-gradient(circle at 50% 50%, #c4ffff, #20e0ee 45%, #0b9fb4);
+  animation: core-pulse 2.6s ease-in-out infinite;
+}
+@keyframes core-pulse {
+  50% {
+    opacity: 0.72;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .core-gem {
+    animation: none;
+  }
+}
+#hud .bar-label {
+  display: contents;
+}
+#hud .bar-label > span:not([class]) {
+  display: none;
+}
+/* Nome e nível no lugar das runas da faixa de cima */
+#hud .status-name {
+  position: absolute;
+  left: calc(108 * var(--u));
+  top: calc(23 * var(--u));
+  font-size: calc(11 * var(--u));
+  font-weight: 700;
+  line-height: calc(14 * var(--u));
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+#hud .status-name strong,
+#hud .status-name small,
+#hud .status-name i {
+  margin: 0;
+  font-size: inherit;
+  color: #7ff3fb;
+}
+#hud .bar {
+  position: absolute;
+  background: none;
+  box-shadow: none;
+}
+#hud .bar.hp {
+  left: calc(108 * var(--u));
+  top: calc(42.5 * var(--u));
+  width: calc(238 * var(--u));
+  height: calc(15.5 * var(--u));
+  clip-path: polygon(0 0, 100% 0, 93.7% 100%, 4.2% 100%);
+}
+#hud .bar.hp .fill {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 35%, rgba(0, 0, 0, 0.2)),
+    linear-gradient(90deg, #c01230, #ee2440 45%, #ff8f97);
+}
+#hud .bar.energy {
+  left: calc(109.5 * var(--u));
+  top: calc(65.5 * var(--u));
+  width: calc(194.5 * var(--u));
+  height: calc(11.5 * var(--u));
+  clip-path: polygon(4.6% 0, 100% 0, 95% 100%, 0 100%);
+}
+#hud .bar.energy .fill {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent 40%, rgba(0, 0, 0, 0.14)),
+    linear-gradient(90deg, #0aa7bd, #1fe9f2);
+}
+#hud #hp-text,
+#hud #energy-text {
+  position: absolute;
+  z-index: 1;
+  left: calc(124 * var(--u));
+  top: calc(42.5 * var(--u));
+  font-size: calc(11.5 * var(--u));
+  font-weight: 700;
+  line-height: calc(15.5 * var(--u));
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+#hud #energy-text {
+  top: calc(65.5 * var(--u));
+  font-size: calc(10 * var(--u));
+  line-height: calc(11.5 * var(--u));
+}
+#hud .bar.xp {
+  left: calc(108 * var(--u));
+  top: calc(94.5 * var(--u));
+  width: calc(86 * var(--u));
+  height: max(2px, calc(2 * var(--u)));
+  margin: 0;
+  background: rgba(0, 0, 0, 0.5);
+}
+#hud .bar.xp .fill {
+  background: linear-gradient(90deg, #d69a3c, #ffe2a0);
+}
+#hud .xp-gain {
+  position: absolute;
+  left: calc(225 * var(--u));
+  top: calc(104 * var(--u));
+}
+#hud .xp-gain i {
+  left: 0;
+  top: 0;
+  color: #ffd98a;
+}
+#hud .status-effects {
+  position: absolute;
+  left: calc(225 * var(--u));
+  top: calc(90 * var(--u));
+}
+
+/* Objetivo: vidro com fio de luz e dois cantos soltos por fora */
+#hud .quest {
+  left: calc(36 * var(--u));
+  top: calc(137 * var(--u));
+  width: calc(252 * var(--u));
+  padding: calc(10 * var(--u)) calc(15 * var(--u)) calc(14 * var(--u));
+  border: 1.5px solid #4fdcec;
+  border-radius: 6px;
+  background: linear-gradient(160deg, rgba(20, 58, 80, 0.88), rgba(27, 52, 78, 0.86));
+  box-shadow:
+    0 0 12px rgba(53, 230, 245, 0.5),
+    inset 0 0 18px rgba(53, 230, 245, 0.28);
+  font-size: calc(15 * var(--u));
+}
+#hud .quest::before,
+#hud .quest::after {
+  content: '';
+  position: absolute;
+  inset: auto;
+  border: 0 solid #4ff0fa;
+  border-radius: 0;
+  background: none;
+  filter: drop-shadow(0 0 4px #35e6f5);
+}
+#hud .quest::before {
+  left: -6px;
+  top: -6px;
+  width: 24%;
+  height: 46%;
+  border-width: 2.5px 0 0 2.5px;
+  border-top-left-radius: 8px;
+}
+#hud .quest::after {
+  right: -6px;
+  bottom: -6px;
+  width: 24%;
+  height: 46%;
+  border-width: 0 2.5px 2.5px 0;
+  border-bottom-right-radius: 8px;
+}
+#hud .quest-tag {
+  font-size: calc(19 * var(--u));
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  color: #74eef8;
+}
+#hud .quest-title {
+  margin: 0 0 2px;
+  font-size: calc(17 * var(--u));
+  font-weight: 600;
+  line-height: 1.15;
+  color: #62d5e2;
+}
+#hud .quest.done .quest-title {
+  color: #8fe0b0;
+}
+#hud .quest-list {
+  font-size: calc(16 * var(--u));
+  font-weight: 600;
+  line-height: 1.25;
+}
+#hud .quest-list li {
+  padding-left: 0.85em;
+}
+#hud .quest-list li::before {
+  left: 0;
+  top: 0.42em;
+  width: 0.4em;
+  height: 0.4em;
+  border: 0;
+  border-radius: 50%;
+  background: #74eef8;
+}
+#hud .quest-toast-tag {
+  color: var(--v-cyan);
+}
+
+/* Bússola: faixa de vidro entre duas pontas de pedra */
+#hud .compass {
+  top: calc(26 * var(--u));
+  width: calc(min(350 * var(--u), 100vw - 720 * var(--u)));
+  height: calc(41 * var(--u));
+}
+#hud .compass-strip {
+  border: solid #58e4f2;
+  border-width: 1.5px 0;
+  background: linear-gradient(90deg, rgba(20, 90, 160, 0.35), rgba(9, 42, 74, 0.85) 25% 75%, rgba(20, 90, 160, 0.35));
+  box-shadow: 0 0 10px rgba(53, 230, 245, 0.4);
+  mask-image: none;
+}
+/* A ponta tem 44 de largura e entra um pouco na faixa; o resto do desenho é o fio de luz para fora. */
+#hud .compass::before,
+#hud .compass::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: calc(-12 * var(--u));
+  right: calc(100% - 12 * var(--u));
+  width: calc(110 * var(--u));
+  height: calc(64 * var(--u));
+  background: url('./pedra/bussola.svg') 0 0 / 100% 100% no-repeat;
+}
+#hud .compass::after {
+  right: auto;
+  left: calc(100% - 12 * var(--u));
+  transform: scaleX(-1);
+}
+#hud .compass-label {
+  font-size: calc(12 * var(--u));
+  color: #a9cfe2;
+}
+#hud .compass-label.cardinal {
+  font-size: calc(15 * var(--u));
+}
+#hud .compass-label.north {
+  color: #74eef8;
+}
+#hud .compass-mark small {
+  font-size: calc(10 * var(--u));
+}
+/* Ponteiro: alfinete de mapa, com o enfeite acima */
+#hud .compass-needle {
+  top: calc(3 * var(--u));
+  width: calc(10 * var(--u));
+  height: calc(13 * var(--u));
+  clip-path: none;
+  filter: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 13'%3E%3Cpath d='M5 12.500C2 8.500 1 6.800 1 5a4 4 0 0 1 8 0c0 1.800-1 3.500-4 7.500z' fill='none' stroke='%23e4feff' stroke-width='1.500'/%3E%3Ccircle cx='5' cy='5' r='1.200' fill='%23e4feff'/%3E%3C/svg%3E")
+    0 0 / 100% 100% no-repeat;
+}
+#hud .compass-heading {
+  top: calc(44 * var(--u));
+  font-size: calc(13 * var(--u));
+  letter-spacing: 0.04em;
+  color: #74eef8;
+}
+
+/* Radar, camada e relógio */
+#hud .hud-right {
+  right: calc(4 * var(--u));
+  top: calc(5 * var(--u));
+  width: calc(256 * var(--u));
+  gap: 0;
+  align-items: center;
+}
+#hud .minimap-frame {
+  position: relative;
+  width: 100%;
+  height: calc(244 * var(--u));
+  padding: 0;
+  display: block;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+#hud .minimap-frame::before {
+  content: none;
+}
+#hud .minimap {
+  position: absolute;
+  left: calc(47.5 * var(--u));
+  top: calc(41.5 * var(--u));
+  width: calc(161 * var(--u));
+  height: calc(161 * var(--u));
+  border-radius: 50%;
+}
+#hud .minimap-frame::after {
+  inset: 0;
+  opacity: 1;
+  background: url('./pedra/radar.svg') 0 0 / 100% 100% no-repeat;
+}
+#hud .hud-info {
+  display: contents;
+}
+#hud .hud-info .layer {
+  width: 100%;
+  margin-top: calc(-4 * var(--u));
+  font-size: calc(17 * var(--u));
+  font-weight: 700;
+  line-height: calc(26 * var(--u));
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+  color: #74eef8;
+  background: linear-gradient(90deg, transparent, rgba(14, 44, 62, 0.75) 25% 75%, transparent);
+}
+#hud .day-clock {
+  width: calc(177 * var(--u));
+  height: calc(66 * var(--u));
+  margin: calc(8 * var(--u)) 0 0;
+  padding: 0 calc(26 * var(--u)) 0 calc(28 * var(--u));
+  justify-content: space-between;
+  border: 0;
+  background: url('./pedra/relogio.svg') 0 0 / 100% 100% no-repeat;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+#hud .day-clock[hidden] {
+  display: none;
+}
+#hud .day-clock::before {
+  content: '';
+  position: static;
+  width: calc(38 * var(--u));
+  height: calc(38 * var(--u));
+  background: url('./pedra/sol.svg') 0 0 / 100% 100% no-repeat;
+}
+#hud .day-clock[data-noite='1']::before {
+  background-image: url('./pedra/lua.svg');
+}
+#hud .day-clock-dial {
+  display: none;
+}
+#hud .day-clock-text {
+  flex: 1;
+  align-items: center;
+  gap: 0;
+}
+#hud .day-clock-text strong {
+  font-size: calc(21 * var(--u));
+  line-height: 1.05;
+}
+#hud .day-clock-text span {
+  font-size: calc(14 * var(--u));
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  color: #62d5e2;
+}
+#hud .info-row {
+  order: 3;
+  margin-top: calc(6 * var(--u));
+  gap: calc(10 * var(--u));
+  padding: 1px calc(24 * var(--u));
+  font-size: calc(11.5 * var(--u));
+  white-space: nowrap;
+  background: linear-gradient(90deg, transparent, rgba(8, 24, 36, 0.6) 20% 80%, transparent);
+}
+#hud .chip.net {
+  font-size: inherit;
+}
+
+/* Barra de baixo: nove espaços (4 magias e 5 ferramentas) dentro de pedra/barra.svg */
+#hud .action-dock {
+  bottom: calc(2 * var(--u));
+  width: calc(622 * var(--u));
+  height: calc(168 * var(--u));
+  padding: calc(80 * var(--u)) 0 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: calc(11 * var(--u));
+  background: url('./pedra/barra.svg') 0 0 / 100% 100% no-repeat;
+}
+#hud .spell-bar,
+#hud .toolbar {
+  gap: calc(11 * var(--u));
+}
+#hud .tool-bar {
+  padding: 0;
+  border: 0;
+}
+#hud .ability.spell,
+#hud .toolbar .tool-slot {
+  width: calc(50 * var(--u));
+  height: calc(50 * var(--u));
+  border: 1.5px solid rgba(70, 160, 150, 0.5);
+  border-radius: 4px;
+  background: linear-gradient(160deg, #182a27, #0d1a1a);
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.6);
+  backdrop-filter: none;
+}
+#hud .ability.spell .icon {
+  width: 68%;
+  height: 68%;
+}
+#hud #spell-1 .icon {
+  fill: #8ff3fa;
+}
+#hud #spell-2 .icon {
+  fill: #ff8a35;
+}
+#hud #spell-4 .icon {
+  fill: #cfa6f5;
+}
+#hud #spell-4 .icon .rays {
+  stroke: #cfa6f5;
+}
+#hud .toolbar .tool-slot::before {
+  width: 66%;
+  height: 66%;
+  background: linear-gradient(135deg, #b5fbff, #4fdbe8);
+}
+#hud .toolbar .tool-slot:nth-child(2)::before {
+  background: linear-gradient(225deg, #a8f2d8 25%, #f2dd6a 60%);
+}
+#hud .ability.spell .key,
+#hud .tool-slot .key {
+  z-index: 1;
+  top: calc(2 * var(--u));
+  left: calc(4 * var(--u));
+  font-size: calc(13 * var(--u));
+  font-weight: 700;
+  line-height: 1;
+  color: #f2fbff;
+}
+#hud .toolbar .tool-slot:hover {
+  border-color: #74eef8;
+}
+#hud .toolbar .tool-slot.active {
+  border-color: #58e4f2;
+  outline: calc(2.5 * var(--u)) solid #ffd766;
+  outline-offset: calc(2 * var(--u));
+  box-shadow:
+    0 0 calc(16 * var(--u)) calc(4 * var(--u)) rgba(255, 205, 90, 0.5),
+    inset 0 0 12px rgba(53, 230, 245, 0.35);
+}
+/* O nome da ferramenta não existe na imagem: só o desenho e o número. */
+#hud .tool-slot .name {
+  display: none;
+}
+#hud .killfeed {
+  bottom: calc(172 * var(--u));
+}
+
+/* Botão de configurações (fica fora do #hud) */
+.settings-gear {
+  left: calc(13 * var(--u));
+  bottom: calc(7 * var(--u));
+  width: calc(52 * var(--u));
+  height: calc(52 * var(--u));
+  border: 0;
+  border-radius: 8px;
+  background: url('./pedra/engrenagem.svg') 0 0 / 100% 100% no-repeat;
+  font-size: 0;
+}
+.settings-gear:hover {
+  filter: brightness(1.2);
+  box-shadow: 0 0 12px rgba(53, 230, 245, 0.6);
+}
+
+/* O losango do visual anterior */
+#hud .emblem::before {
+  content: none;
+}
+
+/* Meio-termo: molduras com corpo, mas brilho contido e vidro mais transparente que na imagem. */
+#hud .quest {
+  background: linear-gradient(160deg, rgba(14, 42, 58, 0.8), rgba(14, 34, 50, 0.6));
+  border: 1px solid rgba(79, 220, 236, 0.55);
+  border-radius: 4px;
+  box-shadow: inset 0 0 14px rgba(53, 230, 245, 0.14);
+}
+#hud .quest::before,
+#hud .quest::after {
+  width: 16%;
+  height: 34%;
+  filter: none;
+}
+#hud .quest::before {
+  left: -5px;
+  top: -5px;
+}
+#hud .quest::after {
+  right: -5px;
+  bottom: -5px;
+}
+#hud .compass-strip {
+  border-color: rgba(88, 228, 242, 0.7);
+  background: linear-gradient(90deg, rgba(14, 50, 76, 0.45), rgba(9, 36, 56, 0.75) 25% 75%, rgba(14, 50, 76, 0.45));
+  box-shadow: none;
+}
+#hud .ability.spell,
+#hud .toolbar .tool-slot {
+  border: 1px solid rgba(110, 190, 195, 0.42);
+  background: linear-gradient(160deg, #1b2c31, #0d181c);
+}
+#hud .toolbar .tool-slot.active {
+  border-color: transparent;
+  outline: calc(2.5 * var(--u)) solid #ffd063;
+  outline-offset: calc(1 * var(--u));
+  box-shadow: 0 0 calc(10 * var(--u)) rgba(255, 205, 90, 0.4);
+}
+#hud .hud-info .layer {
+  margin-top: calc(-12 * var(--u));
+  font-size: calc(16 * var(--u));
+  background: none;
+}
+#hud .day-clock {
+  margin-top: 0;
+}
+#hud .info-row {
+  margin-top: 0;
+  background: none;
+}
+
+/* Texto sem caixa atrás: claro e com contorno escuro, para ler sobre céu, neve e rocha. */
+#hud .status-name,
+#hud .hud-info .layer,
+#hud .info-row,
+#hud .compass-heading {
+  text-shadow:
+    0 0 3px rgba(0, 0, 0, 0.95),
+    0 1px 3px rgba(0, 0, 0, 0.9),
+    0 0 8px rgba(0, 0, 0, 0.5);
+}
+#hud .status-name {
+  font-size: calc(13 * var(--u));
+}
+#hud .status-name strong,
+#hud .status-name small,
+#hud .status-name i,
+#hud .hud-info .layer,
+#hud .compass-heading {
+  color: #f2fbff;
+}
+#hud .info-row {
+  font-size: calc(13 * var(--u));
+}
+#hud .info-row .chip {
+  color: #dbe8f0;
+}

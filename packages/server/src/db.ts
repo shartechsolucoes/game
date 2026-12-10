@@ -7,6 +7,7 @@ import {
   ITEMS,
   STARTING_PEPITAS,
   SUBTERRA_LAYER,
+  SUBTERRA_ORIGIN,
   type ItemKey,
   type LayerCustomData,
   type ShopCatalogItem,
@@ -218,6 +219,13 @@ export async function loadPosition(playerName: string): Promise<SavedPosition | 
   const r = rows[0];
   // Parou nas antigas Ilhas Suspensas (mesmo id da Subterra): como se não houvesse posição salva.
   if (r && r.layer_id === SUBTERRA_LAYER && new Date(r.updated_at) < SUBTERRA_OPENED_AT) return null;
+  // Parou na Subterra quando ela era outra camada: o mesmo ponto, agora embaixo da ilha.
+  if (r && r.layer_id === SUBTERRA_LAYER) {
+    r.layer_id = 1;
+    r.x += SUBTERRA_ORIGIN.x;
+    r.y += SUBTERRA_ORIGIN.y;
+    r.z += SUBTERRA_ORIGIN.z;
+  }
   return r
     ? { layerId: r.layer_id, x: r.x, y: r.y, z: r.z, yaw: r.yaw, view: r.view_mode === 'first' ? 'first' : 'third' }
     : null;

@@ -19,5 +19,5 @@ export * from './props.ts';
 export * from './meshy-catalog.ts';
 export * from './stonework.ts';
 export * from './trailRoad.ts';
-export { CAVE_ACCESS_TRAIL } from './cave.ts';
+export { CAVE_ACCESS_TRAIL, DESCENT_GROUP, caveDescentRoute } from './cave.ts';
 export * from './cliffRocks.ts';

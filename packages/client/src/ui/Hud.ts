@@ -125,7 +125,7 @@ export class Hud {
   updateMinimap(players: MinimapPlayer[]) {
     const self = players.find((p) => p.isSelf);
     // Destino da missão: o mesmo na bússola, no radar e no mapa inteiro (tecla M).
-    const target = self ? this.questTarget(self.x, self.z) : null;
+    const target = self ? this.questTarget(self.x, self.z, self.y ?? 0) : null;
     this.minimap.setQuestTarget(target);
     this.minimap.draw(players);
     if (self) {
@@ -240,11 +240,17 @@ export class Hud {
   }
 
   /** Próximo lugar da missão ativa nesta camada (ou o portal que leva até ele), para a bússola. */
-  private questTarget(x: number, z: number) {
+  private questTarget(x: number, z: number, y: number) {
     const def = this.quest && !this.quest.done ? QUESTS[this.quest.id] : undefined;
     if (!def) return null;
-    return questMarker(def, this.questProgress, this.layerId, x, z, (target) =>
-      this.layout.portals.find((p) => p.targetLayer === target),
+    return questMarker(
+      def,
+      this.questProgress,
+      this.layerId,
+      x,
+      z,
+      (target) => this.layout.portals.find((p) => p.targetLayer === target),
+      y,
     );
   }
 

@@ -52,6 +52,7 @@ import {
   caveCeiling,
   groundHeight,
   isBlockedGround,
+  isUnderground,
   rockInBody,
   tunnelAt,
   tunnelLocal,
@@ -294,6 +295,7 @@ function canStand(s: MoveState, level: LevelLayout): boolean {
 
 /** Quanto (m) os pés estão abaixo da superfície; 0 fora da água e em cima de ponte, peça ou túnel. */
 function waterDepth(s: MoveState, level: LevelLayout): number {
+  if (isUnderground(level, s.x, s.z, s.y)) return 0; // na Subterra não chega a água da ilha
   // Lava (máscara do mapa): líquida como a água, com a superfície LAVA_LIQUID_DEPTH acima do chão.
   if (level.lavaMask && lavaAt(s.x, s.z) > 0) {
     const top = groundHeight(level, s.x, s.z) + LAVA_LIQUID_DEPTH;
@@ -715,7 +717,8 @@ function standingHeight(s: MoveState, level: LevelLayout): number {
   let floor = walkFloor(level, s.x, s.z, s.y);
   // Água funda: boia com os pés a SWIM_FLOAT_DEPTH da superfície (o chão vira a "altura de nado").
   const surface = waterSurfaceAt(level, s.x, s.z);
-  if (surface !== undefined && !tunnelAt(level, s.x, s.z, s.y)) floor = Math.max(floor, surface - SWIM_FLOAT_DEPTH);
+  if (surface !== undefined && !tunnelAt(level, s.x, s.z, s.y) && !isUnderground(level, s.x, s.z, s.y))
+    floor = Math.max(floor, surface - SWIM_FLOAT_DEPTH);
   for (const c of level.rocks) {
     if (Math.hypot(s.x - c.x, s.z - c.z) > c.radius) continue;
     const top = colliderTop(c, level);
@@ -819,10 +822,13 @@ function pushOutOfSteps(s: MoveState, c: StepsItem, level: LevelLayout): void {
 
 /** Empurra `s` para fora de pedras, colunas e dos limites da área jogável. Exportado para uso por habilidades (ex.: Avanço). */
 export function resolveCollisions(s: MoveState, level: LevelLayout): void {
-  for (const c of level.rocks) pushOut(s, c, level);
-  for (const c of level.pillars) pushOut(s, c, level);
-  for (const c of level.trees ?? []) pushOut(s, c, level);
-  for (const c of level.solids ?? []) pushOut(s, c, level);
+  // Na Subterra, pedras, colunas e troncos da superfície ficam dezenas de metros acima: não barram ninguém.
+  if (!isUnderground(level, s.x, s.z, s.y)) {
+    for (const c of level.rocks) pushOut(s, c, level);
+    for (const c of level.pillars) pushOut(s, c, level);
+    for (const c of level.trees ?? []) pushOut(s, c, level);
+    for (const c of level.solids ?? []) pushOut(s, c, level);
+  }
   for (const c of level.steps ?? []) pushOutOfSteps(s, c, level);
   for (const p of level.pieces ?? []) pushOutOfPiece(s, p);
   resolveGridBoundary(s, level);

@@ -3,7 +3,7 @@
 
 import { biomeAt, type BiomeId } from './biomes.ts';
 import { CAVE_MOUTH } from './cave.ts';
-import { SUBTERRA, SUBTERRA_LAYER } from './subterra.ts';
+import { SUBTERRA, SUBTERRA_ORIGIN, SUBTERRA_TOP } from './subterra.ts';
 
 /**
  * Lugar que conta para um objetivo. O servidor confere a posição de cada jogador (QUEST_PLACE_CHECK_MS) e marca o
@@ -13,7 +13,7 @@ import { SUBTERRA, SUBTERRA_LAYER } from './subterra.ts';
  * - `biomes`: pisar em biomas diferentes da Camada 1 (cada bioma conta uma vez).
  */
 export type QuestPlace =
-  | { kind: 'spot'; layer: number; x: number; z: number; radius: number; maxY?: number; name: string }
+  | { kind: 'spot'; layer: number; x: number; z: number; radius: number; maxY?: number; minY?: number; name: string }
   | { kind: 'halls' }
   | { kind: 'biomes'; biomes: BiomeId[] };
 
@@ -23,6 +23,8 @@ export interface QuestObjectiveDef {
   target: number;
   /** Objetivo de lugar: o servidor marca ao ver o jogador lá. */
   place?: QuestPlace;
+  /** Só conta depois de cumprir o objetivo com esta chave. */
+  after?: string;
   /** Objetivo de portal: conta quando o servidor manda o jogador por um portal que leva a esta camada. */
   portal?: number;
 }
@@ -53,11 +55,11 @@ function hallSpot(nome: string, below?: number): QuestPlace {
   if (!h) throw new Error(`Salão da Subterra sem nome conhecido: ${nome}`);
   return {
     kind: 'spot',
-    layer: SUBTERRA_LAYER,
-    x: h.x,
-    z: h.z,
+    layer: 1,
+    x: h.x + SUBTERRA_ORIGIN.x,
+    z: h.z + SUBTERRA_ORIGIN.z,
     radius: h.r * (below === undefined ? HALL_INSIDE : 1.2),
-    maxY: below === undefined ? undefined : h.chao - below,
+    maxY: below === undefined ? SUBTERRA_TOP : SUBTERRA_ORIGIN.y + h.chao - below,
     name: nome,
   };
 }
@@ -71,12 +73,15 @@ export const BIOME_LABELS: Record<BiomeId, string> = {
   vulcao: 'Vulcão',
 };
 
+/** Fim da descida da caverna, onde ela encontra as galerias (caveDescentRoute). */
+const DESCENT_END = { x: SUBTERRA_ORIGIN.x - 25.5, z: SUBTERRA_ORIGIN.z + 41.2 };
+
 export const QUESTS: Record<string, QuestDef> = {
   desembarque: {
     id: 'desembarque',
     title: 'Desembarque',
     description:
-      'Você chegou à Ilha Esmeralda. Dizem que numa caverna a leste há um dos portais de pedra dos antigos. Ache a entrada.',
+      'Você chegou à Ilha Esmeralda. Dizem que numa caverna a leste há um caminho dos antigos para debaixo da terra. Ache a entrada.',
     reward: 50,
     xp: 60,
     objectives: [
@@ -90,12 +95,19 @@ export const QUESTS: Record<string, QuestDef> = {
   },
   portal_antigo: {
     id: 'portal_antigo',
-    title: 'O Portal Fechado',
+    title: 'A Descida',
     description:
-      'No fundo da caverna, um arco de pedra ainda brilha. Quem fechou os portais, e por quê? Atravesse e descubra.',
+      'No fundo da caverna, um túnel em espiral desce para o escuro. Quem o cavou, e por quê? Desça e descubra.',
     reward: 100,
     xp: 100,
-    objectives: [{ key: 'portal2', label: 'Atravessar o portal para a Subterra', target: 1, portal: SUBTERRA_LAYER }],
+    objectives: [
+      {
+        key: 'portal2',
+        label: 'Descer a pé até a Subterra',
+        target: 1,
+        place: { kind: 'spot', layer: 1, ...DESCENT_END, radius: 8, maxY: SUBTERRA_TOP, name: 'Subterra' },
+      },
+    ],
   },
   ecos: {
     id: 'ecos',
@@ -139,7 +151,21 @@ export const QUESTS: Record<string, QuestDef> = {
         target: 1,
         place: hallSpot('Salão do Abismo', ABYSS_BOTTOM_DEPTH),
       },
-      { key: 'portal1', label: 'Voltar à superfície pelo portal', target: 1, portal: 1 },
+      {
+        key: 'portal1',
+        label: 'Voltar à superfície pela caverna',
+        target: 1,
+        after: 'abyss',
+        place: {
+          kind: 'spot',
+          layer: 1,
+          x: CAVE_MOUTH.x,
+          z: CAVE_MOUTH.z,
+          radius: 12,
+          minY: SUBTERRA_TOP,
+          name: 'Boca da caverna',
+        },
+      },
     ],
   },
   terras: {
@@ -249,17 +275,21 @@ export function questPlaceHits(
   for (const o of def.objectives) {
     const place = o.place;
     if (!place || (progress[o.key] ?? 0) >= o.target) continue;
+    if (o.after && !progress[o.after]) continue;
     if (place.kind === 'spot') {
       if (layer !== place.layer || progress[o.key]) continue;
       if (Math.hypot(x - place.x, z - place.z) > place.radius) continue;
       if (place.maxY !== undefined && y > place.maxY) continue;
+      if (place.minY !== undefined && y < place.minY) continue;
       hits.push({ key: o.key, mark: markKey('spot', o.key) });
     } else if (place.kind === 'halls') {
-      if (layer !== SUBTERRA_LAYER) continue;
-      const h = SUBTERRA.saloes.find((s) => Math.hypot(x - s.x, z - s.z) <= s.r * HALL_INSIDE);
+      if (layer !== 1 || y > SUBTERRA_TOP) continue;
+      const h = SUBTERRA.saloes.find(
+        (s) => Math.hypot(x - SUBTERRA_ORIGIN.x - s.x, z - SUBTERRA_ORIGIN.z - s.z) <= s.r * HALL_INSIDE,
+      );
       if (h && !progress[markKey('hall', h.nome)]) hits.push({ key: o.key, mark: markKey('hall', h.nome) });
     } else {
-      if (layer !== 1) continue;
+      if (layer !== 1 || y < SUBTERRA_TOP) continue;
       const b = biomeAt(x, z);
       if (place.biomes.includes(b) && !progress[markKey('biome', b)]) {
         hits.push({ key: o.key, mark: markKey('biome', b) });
@@ -322,7 +352,13 @@ export function questMarker(
   x: number,
   z: number,
   portalTo: (targetLayer: number) => { x: number; z: number } | undefined,
+  y = 0,
 ): { x: number; z: number; label: string } | null {
+  const below = y < SUBTERRA_TOP;
+  // De um lado para o outro passa-se pela caverna: a bússola aponta a entrada (de cima) ou o pé da descida (de baixo).
+  const way = below
+    ? { ...DESCENT_END, label: 'Subida para a ilha' }
+    : { x: CAVE_MOUTH.x, z: CAVE_MOUTH.z, label: 'Caverna (descida para a Subterra)' };
   for (const o of def.objectives) {
     if ((progress[o.key] ?? 0) >= o.target) continue;
     if (o.portal !== undefined) {
@@ -334,24 +370,23 @@ export function questMarker(
     const place = o.place;
     if (!place) continue;
     if (place.kind === 'spot') {
-      if (place.layer === layer) return { x: place.x, z: place.z, label: place.name };
+      const deep = place.maxY !== undefined && place.maxY <= SUBTERRA_TOP;
+      if (place.layer === layer) return deep === below ? { x: place.x, z: place.z, label: place.name } : way;
       // Lugar na Subterra visto da superfície: aponta o portal que leva para lá.
       const p = portalTo(place.layer);
       if (p) return { ...p, label: `Portal (${place.name})` };
     } else if (place.kind === 'halls') {
-      if (layer !== SUBTERRA_LAYER) {
-        const p = portalTo(SUBTERRA_LAYER);
-        if (p) return { ...p, label: 'Portal para a Subterra' };
-        continue;
-      }
+      if (!below) return way;
       let best: { x: number; z: number; label: string } | null = null;
       let bestD = Infinity;
       for (const h of SUBTERRA.saloes) {
         if (progress[markKey('hall', h.nome)]) continue;
-        const d = Math.hypot(h.x - x, h.z - z);
+        const hx = h.x + SUBTERRA_ORIGIN.x;
+        const hz = h.z + SUBTERRA_ORIGIN.z;
+        const d = Math.hypot(hx - x, hz - z);
         if (d < bestD) {
           bestD = d;
-          best = { x: h.x, z: h.z, label: h.nome };
+          best = { x: hx, z: hz, label: h.nome };
         }
       }
       if (best) return best;
@@ -361,6 +396,7 @@ export function questMarker(
         if (p) return { ...p, label: 'Portal para a superfície' };
         continue;
       }
+      if (below) return way;
       let best: { x: number; z: number; label: string } | null = null;
       let bestD = Infinity;
       for (const b of place.biomes) {

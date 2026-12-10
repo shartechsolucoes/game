@@ -1,4 +1,4 @@
-# Âmbar: Arquipélago
+# Oriark: Gênese de Mundos
 
 FPS online para navegador ambientado num arquipélago em guerra, com dinossauros e criaturas místicas. A história está em HISTORIA.md.
 Este repositório está no **Marco 0**: base multiplayer jogável na Camada 1 (Grutas de Fungos).

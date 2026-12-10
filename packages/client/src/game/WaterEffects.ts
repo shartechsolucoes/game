@@ -3,7 +3,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { Scene } from '@babylonjs/core/scene';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
-import { waterCurrentAt, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
+import { isUnderground, waterCurrentAt, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
 
 /** Anéis e gotas disponíveis ao mesmo tempo; quando acabam, o mais antigo é reaproveitado. */
 const RING_COUNT = 24;
@@ -79,7 +79,8 @@ export class WaterEffects {
 
   /** Informa onde está alguém (pés). Chamado a cada quadro para o jogador e para os outros. */
   track(key: object, x: number, y: number, z: number, dt: number) {
-    const surface = waterSurfaceAt(this.level, x, z);
+    // Na Subterra, o mar e os lagos ficam acima da rocha: lá embaixo ninguém está molhado.
+    const surface = isUnderground(this.level, x, z, y) ? undefined : waterSurfaceAt(this.level, x, z);
     const wet = surface !== undefined && y <= surface + 0.02;
     const t = this.tracked.get(key);
     if (!t) {

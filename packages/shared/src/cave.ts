@@ -3,6 +3,7 @@
 // seguem o mesmo chão. Tudo sai do mapa de alturas do GLB e de constantes, igual no servidor e no cliente.
 import { TUNNEL_LENGTH } from './constants.ts';
 import type { DugEdit, LevelLayout, TrailPoint, TunnelModule } from './level.ts';
+import { SUBTERRA_ORIGIN } from './subterra.ts';
 import { trailRoadStrokes } from './trailRoad.ts';
 
 /** Boca da caverna, em metros a partir do nascimento (escolhida no mapa: a boca escura da textura). */
@@ -94,6 +95,68 @@ export function caveAccessDug(level: LevelLayout, cave: CaveLayout): DugEdit[] {
     { halfWidth: ACCESS_HALF_WIDTH, maxSlope: ACCESS_SLOPE, anchorEnd: true },
   );
   return accessCache;
+}
+
+/** Descida em espiral da sala até a Subterra: centro (a partir da boca), raio, subida por metro e tamanho do vão. */
+const DESCENT_CENTER = { x: -21, z: 29 };
+const DESCENT_RADIUS = 13;
+const DESCENT_SLOPE = 0.4;
+/** A espiral termina numa galeria que já existe, cujo chão fica isto (m) abaixo da origem da Subterra. */
+const DESCENT_END_FLOOR = 1.7;
+const DESCENT_HALF_WIDTH = 2.6;
+const DESCENT_HEIGHT = 4;
+/** Distância (m) entre as pinceladas da descida e entre os pontos da rota. */
+const DESCENT_STEP = 1.4;
+
+/** Rota da descida (pontos no chão, de cima para baixo): fundo da sala → espiral → chão da Subterra. */
+export function caveDescentRoute(cave: CaveLayout): { x: number; y: number; z: number }[] {
+  const start = cavePortalSpot(cave);
+  const cx = cave.x + DESCENT_CENTER.x;
+  const cz = cave.z + DESCENT_CENTER.z;
+  const flat: { x: number; z: number }[] = [{ x: start.x, z: start.z }];
+  const a0 = Math.atan2(start.x - cx, start.z - cz);
+  const drop = cave.floor - SUBTERRA_ORIGIN.y + DESCENT_END_FLOOR;
+  const length = (drop - DESCENT_END_FLOOR) / DESCENT_SLOPE;
+  let walked = 0;
+  const go = (x: number, z: number) => {
+    const p = flat[flat.length - 1];
+    walked += Math.hypot(x - p.x, z - p.z);
+    flat.push({ x, z });
+  };
+  // Da sala até o círculo em linha que encosta nele aos poucos, depois voltas até gastar a altura.
+  const r0 = Math.hypot(start.x - cx, start.z - cz);
+  for (let a = 0; walked < length; a += DESCENT_STEP / DESCENT_RADIUS) {
+    const r = DESCENT_RADIUS + (r0 - DESCENT_RADIUS) * Math.max(0, 1 - a / 1.2);
+    go(cx + Math.sin(a0 - a) * r, cz + Math.cos(a0 - a) * r);
+  }
+  let done = 0;
+  return flat.map((p, n) => {
+    if (n) done += Math.hypot(p.x - flat[n - 1].x, p.z - flat[n - 1].z);
+    return { ...p, y: cave.floor - (drop * done) / walked };
+  });
+}
+
+/** Marca das pinceladas da descida (o cliente as desenha com a rocha da Subterra). */
+export const DESCENT_GROUP = 'descida';
+
+/** Pinceladas (Aplainar inclinado, as da estrada) que abrem a descida na rocha. */
+export function caveDescentDug(cave: CaveLayout): DugEdit[] {
+  const route = caveDescentRoute(cave);
+  return route.slice(1).map((p, n) => {
+    const q = route[n];
+    const run = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+    return {
+      x: p.x,
+      z: p.z,
+      y: p.y,
+      radius: DESCENT_HALF_WIDTH,
+      kind: 'ramp',
+      yaw: Math.atan2(q.x - p.x, q.z - p.z),
+      delta: (q.y - p.y) / run,
+      height: DESCENT_HEIGHT,
+      group: DESCENT_GROUP,
+    };
+  });
 }
 
 /** Id da trilha de terra desenhada sobre o caminho da caverna (layout.trails). */

@@ -30,19 +30,18 @@
   gap: clamp(10px, 2vw, 22px);
   flex-wrap: wrap;
 }
-.emb-marca {
-  font-family: 'Cinzel', serif;
-  font-weight: 700;
-  font-size: clamp(20px, 2.6vw, 28px);
-  letter-spacing: 3px;
-  color: #1d2723;
+/* A logo ocupa a altura do cabeçalho e da linha de baixo, com os dois textos ao lado dela. */
+.emb-home {
+  --marca: clamp(72px, 12vh, 120px);
 }
-.emb-marca span {
-  font-family: 'Barlow Condensed', sans-serif;
-  font-size: 13px;
-  letter-spacing: 1px;
-  opacity: 0.6;
-  margin-left: 6px;
+.emb-marca {
+  width: auto;
+  height: var(--marca);
+  margin-bottom: calc(-0.38 * var(--marca));
+}
+.emb-home .emb-sub {
+  min-height: calc(0.38 * var(--marca) - 8px);
+  padding-left: calc(1.215 * var(--marca) + clamp(10px, 2vw, 22px));
 }
 .emb-titulo {
   font-size: clamp(18px, 2.4vw, 26px);
@@ -81,9 +80,9 @@
   margin: 0 calc(-1 * var(--pad));
   min-height: 0;
 }
-/* --w: largura de cada cartão para caberem os cinco lado a lado (entre 140 e 240 px) */
+/* --w: largura de cada cartão para caberem os cinco lado a lado (entre 140 e 240 px) e na altura da tela */
 .emb-car {
-  --w: clamp(140px, calc((100vw - 2 * var(--pad) - 4 * var(--gap)) / 5), 240px);
+  --w: clamp(140px, calc((100vw - 2 * var(--pad) - 4 * var(--gap)) / 5), min(240px, (100vh - 470px) / 1.72));
   display: flex;
   justify-content: center;
   gap: var(--gap);

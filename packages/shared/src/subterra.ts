@@ -4,7 +4,7 @@
 import type { Heightmap } from './level.ts';
 import subterraRaw from './subterra.json';
 
-/** Id da Subterra. Entra-se pelo portal no fundo da caverna da Camada 1 (cavePortalSpot) e volta-se pelo do Salão da Chegada. */
+/** Id antigo da Subterra, de quando era uma camada à parte (testes, posições e edições salvas no banco). Hoje ela fica embaixo da ilha. */
 export const SUBTERRA_LAYER = 2;
 
 /** Bioma de um ponto: f fungos, r raízes, c cristais de âmbar, l lava, x rocha. */
@@ -80,6 +80,11 @@ export const SUBTERRA = {
   lava: raw.lava,
   coletaveis: raw.coletaveis,
 } as const;
+
+/** Origem da Subterra no mundo da ilha: embaixo da boca da caverna, ~80 m abaixo da sala (menos que isso, o teto fura o relevo). */
+export const SUBTERRA_ORIGIN = { x: raw.origemNaSuperficie.x, y: -27.2, z: raw.origemNaSuperficie.z } as const;
+/** Altura (m, no mundo) acima do teto mais alto da Subterra: abaixo dela, com rocha por cima, é a Subterra. */
+export const SUBTERRA_TOP = SUBTERRA_ORIGIN.y + 15;
 
 /** Bioma da Subterra em (x, z), pela grade de 4 m gravada pelo gerador; fora do mapa é rocha. */
 export function subterraBiomeAt(x: number, z: number): SubterraBiome {
