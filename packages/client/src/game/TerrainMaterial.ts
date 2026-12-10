@@ -87,7 +87,7 @@ class TriplanarPlugin extends MaterialPluginBase {
   }
 
   getSamplers(samplers: string[]): void {
-    samplers.push('terrainGround', 'terrainRock', 'terrainPaint', 'terrainWater', 'terrainBiome', 'terrainShade');
+    samplers.push('terrainGround', 'terrainRock', 'terrainPaint', 'terrainWater', 'terrainBiome', 'terrainShade', 'terrainLavaTex');
   }
 
   getUniforms() {
@@ -112,6 +112,7 @@ class TriplanarPlugin extends MaterialPluginBase {
     ubo.updateFloat4('terrainBiomeBox', ...biomeBox);
     ubo.setTexture('terrainBiome', biomeTexture!);
     ubo.setTexture('terrainShade', shadeTexture!);
+    ubo.setTexture('terrainLavaTex', lavaTexture!);
     ubo.setTexture('terrainGround', this.ground);
     ubo.setTexture('terrainRock', this.rock);
     ubo.updateFloat4('terrainPaintBox', ...this.paintBox);
@@ -176,6 +177,7 @@ class TriplanarPlugin extends MaterialPluginBase {
         uniform sampler2D terrainWater;
         uniform sampler2D terrainBiome;
         uniform sampler2D terrainShade;
+        uniform sampler2D terrainLavaTex;
         ${LAVA_GLSL}
         float terrainLava = 0.0;
         vec3 terrainTri(sampler2D t, vec3 p, vec3 w) {
@@ -541,19 +543,15 @@ class TriplanarPlugin extends MaterialPluginBase {
             float lv = smoothstep(0.5, 0.6, shadeT.g) * smoothstep(0.85, 0.93, nW.y);
             float tm = terrainParams.z;
             vec2 fp = pw.xz + vec2(sin(tm * 0.11 + pw.z * 0.07), cos(tm * 0.09 + pw.x * 0.06)) * 1.5;
-            float n1 = texture2D(terrainGround, fp * 0.035 + vec2(tm * 0.002, tm * 0.0015)).g;
-            float n2 = texture2D(terrainGround, fp * 0.09 - vec2(tm * 0.004, 0.0)).g;
-            float plate = n1 * 0.75 + n2 * 0.25;
-            float crust = smoothstep(0.46, 0.52, plate);
-            float seam = 1.0 - smoothstep(0.0, 0.025, abs(plate - 0.49));
-            float heat = clamp(0.5 + (n2 - 0.5) * 1.6 + 0.25 * sin(tm * 1.3 + pw.x * 0.21 + pw.z * 0.17), 0.0, 1.0);
-            vec3 molten = mix(vec3(0.75, 0.1, 0.01), vec3(1.0, 0.55, 0.1), heat);
-            vec3 lavaC = mix(molten, vec3(0.07, 0.035, 0.03), crust * (1.0 - seam));
+            // Textura da lava (Meshy, lava-crosta.webp): crosta escura com veios acesos; o brilho dos veios vira emissivo.
+            vec2 lu = fp * 0.025 + vec2(tm * 0.0015, tm * 0.001);
+            vec3 lt = texture2D(terrainLavaTex, lu).rgb;
+            float lum = dot(lt, vec3(0.299, 0.587, 0.114));
+            float glow = smoothstep(0.3, 0.6, lum);
             float bub = lavaBubble(pw.xz, tm);
-            crust *= 1.0 - smoothstep(0.05, 0.3, bub);
-            lavaC = mix(lavaC, vec3(1.0, 0.7, 0.2), smoothstep(0.4, 0.95, bub));
+            vec3 lavaC = mix(lt, vec3(1.0, 0.7, 0.2), smoothstep(0.4, 0.95, bub) * 0.8);
             surfaceAlbedo = mix(surfaceAlbedo, lavaC, lv);
-            terrainLava = lv * max(max(1.0 - crust, seam * 0.8) * (0.7 + 0.6 * heat), bub * 1.5);
+            terrainLava = lv * max(glow * (0.8 + 0.4 * sin(tm * 1.3 + pw.x * 0.21 + pw.z * 0.17)), bub * 1.5);
           }
           surfaceAlbedo = pow(max(surfaceAlbedo, vec3(0.0)), vec3(2.2));
         }
@@ -606,6 +604,10 @@ export function terrainMaterial(scene: Scene, seaLevel: number): PBRMaterial {
   mat.maxSimultaneousLights = 4;
   const ground = new Texture(`${TEX}/pintado-chao.webp`, scene);
   const rock = new Texture(`${TEX}/pintado-rocha.webp`, scene);
+  lavaTexture ??= new Texture(`${TEX}/lava-crosta.webp`, scene);
+  lavaTexture.wrapU = Texture.WRAP_ADDRESSMODE;
+  lavaTexture.wrapV = Texture.WRAP_ADDRESSMODE;
+  lavaTexture.anisotropicFilteringLevel = 8;
   for (const t of [ground, rock]) {
     t.wrapU = Texture.WRAP_ADDRESSMODE;
     t.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -633,6 +635,8 @@ export function terrainMaterial(scene: Scene, seaLevel: number): PBRMaterial {
   return mat;
 }
 
+/** Textura da lava (lava-crosta.webp): crosta escura com veios acesos, usada no desenho da lava da Camada 1. */
+let lavaTexture: Texture | null = null;
 let biomeTexture: RawTexture | null = null;
 /** Vales escuros e cristas claras do relevo (0,5 = plano), no mesmo retângulo e grade dos biomas. */
 let shadeTexture: RawTexture | null = null;
