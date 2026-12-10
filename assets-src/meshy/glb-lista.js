@@ -1,4 +1,4 @@
-// Gerado por gerar-lista.mjs: 124 modelos.
+// Gerado por gerar-lista.mjs: 132 modelos.
 globalThis.GLB_LISTA = [
  {
   "path": "originais/ambar-cristais-antigo.glb",
@@ -36,6 +36,16 @@ globalThis.GLB_LISTA = [
   "new": false
  },
  {
+  "path": "originais/behemoth-chifrudo.glb",
+  "size": 60978924,
+  "new": true
+ },
+ {
+  "path": "originais/behemoth-garra-terra.glb",
+  "size": 44816664,
+  "new": true
+ },
+ {
   "path": "originais/bloco-pedra.glb",
   "size": 43694144,
   "new": false
@@ -54,6 +64,11 @@ globalThis.GLB_LISTA = [
   "path": "originais/cerejeira-bonsai.glb",
   "size": 2389912,
   "new": false
+ },
+ {
+  "path": "originais/chifre-cintilante.glb",
+  "size": 223232984,
+  "new": true
  },
  {
   "path": "originais/circulo-musgo.glb",
@@ -101,14 +116,34 @@ globalThis.GLB_LISTA = [
   "new": false
  },
  {
+  "path": "originais/gatinho-brasa.glb",
+  "size": 79373024,
+  "new": true
+ },
+ {
   "path": "originais/golem-cristal.glb",
   "size": 982832,
   "new": false
  },
  {
+  "path": "originais/golem-magma-chibi.glb",
+  "size": 48935956,
+  "new": true
+ },
+ {
   "path": "originais/golem-pedra.glb",
   "size": 744080,
   "new": false
+ },
+ {
+  "path": "originais/guardiao-muda.glb",
+  "size": 64100496,
+  "new": true
+ },
+ {
+  "path": "originais/guardiao-pedra-brasa.glb",
+  "size": 157953024,
+  "new": true
  },
  {
   "path": "originais/lagarto-brasa.glb",
@@ -123,12 +158,12 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_07Uibljiy_20261205_texture.glb",
   "size": 155956760,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_10_Floor_Tile_Wizard_Tower_20260705_texture.glb",
   "size": 27535724,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_A_large_shelf_like_b_1121021156_texture.glb",
@@ -138,7 +173,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Ancient_Crossing_20261118_texture.glb",
   "size": 114471308,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Ancient_Energy_Stone__1121021229_texture.glb",
@@ -148,12 +183,12 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Ancient_Stone_Stairway_20261107_texture.glb",
   "size": 24902436,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Arcane_Bazaar_Concept_Sheet_20261029_texture.glb",
   "size": 49460456,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Archer_1121021301_texture.glb",
@@ -173,7 +208,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Canyon_Hex_Grid_Outpost_20260531_texture.glb",
   "size": 48918428,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_CohesiveFantasyPineTree3D_20261007_image-to-3d-texture.glb",
@@ -183,7 +218,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Cracked_Lava_Circle_20260504_texture.glb",
   "size": 25658508,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Crystal_Lantern_Tree_20260727_texture.glb",
@@ -193,12 +228,12 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Desert_Bone_Arches_20261107_texture.glb",
   "size": 25666088,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Desert_Mesa_Island_20261116_texture.glb",
   "size": 94783652,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Desert_Stone_Arch_20260904_texture.glb",
@@ -208,7 +243,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Desert_Stone_Gate_20261115_texture.glb",
   "size": 111263464,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Desert_Stone_Sentinels_20261106_texture.glb",
@@ -218,22 +253,22 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Detailed_Pine_Tree_3D_20261111_image-to-3d-texture.glb",
   "size": 477692740,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_E12_Ponte_Pedra_15k_20261104_texture_remesh_tri.glb",
   "size": 4664572,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Ember_Crown_Volcano_20261003_texture.glb",
   "size": 12822156,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Emberpeak_Mountain_20261003_texture.glb",
   "size": 12488108,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Emerald_Canopy_20260307_texture.glb",
@@ -253,32 +288,32 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Evergreen_Solitude_20260819_texture.glb",
   "size": 95972268,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_fantasy_game_island_map_20261201_image-to-3d-texture.glb",
   "size": 180473872,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Fantasy_Mountain_Terrain_20261010_image-to-3d-texture.glb",
   "size": 138752884,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Floating_Rock_Arena_Foundation_20261014_image-to-3d-texture.glb",
   "size": 130829712,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Floating_Stone_Island_20261114_texture.glb",
   "size": 42999848,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Floating_Stone_Isles_20261003_texture.glb",
   "size": 34608180,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Forest_Trio_20261102_texture.glb",
@@ -288,12 +323,12 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Frostpeak_Ridge_20260919_texture.glb",
   "size": 24104588,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Garden_Stone_Arch_20261104_texture.glb",
   "size": 4890812,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Generate_a_highly_rea_1121015704_texture.glb",
@@ -313,32 +348,27 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Icebolt_Tree_20260605_texture.glb",
   "size": 91259764,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Infernal_Obsidian_Golem_20260818_texture.glb",
   "size": 82211368,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Lava_Cathedral_20260730_texture.glb",
   "size": 52468120,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Lava_Spiral_Volcano_20261203_texture.glb",
   "size": 86927572,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Leafy_Oak_Tree_20261114_texture.glb",
   "size": 123325796,
   "new": false
- },
- {
-  "path": "originais/Meshy_AI_Lowpoly_Elder_Monk_20261128_texture.glb",
-  "size": 3794768,
-  "new": true
  },
  {
   "path": "originais/Meshy_AI_Lush_Green_Bushes_20261108_texture.glb",
@@ -348,7 +378,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Mine_Rock_Wall_Massive_20261204_texture.glb",
   "size": 105430052,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Miniature_Mountain_St_1121015507_texture.glb",
@@ -368,7 +398,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Molten_Citadel_20261003_texture.glb",
   "size": 13167652,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Mossy_Boulder_Mesh_20261101_texture.glb",
@@ -378,7 +408,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Obsidian_Monolith_20261128_texture.glb",
   "size": 111487008,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Pine_02_20260802_image-to-3d-texture.glb",
@@ -388,17 +418,17 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Pine_Tree_Pattern_20261203_texture.glb",
   "size": 206553196,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Professor_Hootsworth_20261012_texture.glb",
   "size": 67987120,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Professor_Paws_20261012_texture.glb",
   "size": 88965924,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Rocky_Outcrop_20261117_texture.glb",
@@ -408,12 +438,12 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Rocky_Peak_Island_MidPoly_20260721_texture_remesh_tri.glb",
   "size": 42705496,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Runestone_Falls_20260909_texture.glb",
   "size": 94086192,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_sakura_tree_with_abundant_leaves_and_in_20260314_texture.glb",
@@ -423,7 +453,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Shardspire_20261107_texture.glb",
   "size": 15879700,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Silvervein_Outcrop_20260906_texture_remesh_tri.glb",
@@ -438,17 +468,17 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Snowcapped_Stone_Ledge_20260905_texture.glb",
   "size": 116688064,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Snowcrest_Mountain_20260919_texture.glb",
   "size": 71077472,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Snowcrowned_Pine_20260905_texture.glb",
   "size": 165783000,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Solitary_Palm_20261112_texture.glb",
@@ -458,7 +488,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Stacked_Stone_Outcrop_20261017_texture.glb",
   "size": 15172064,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_Stone_Slab_1121021213_texture.glb",
@@ -483,7 +513,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Tattered_Desert_Canopy_20260925_texture.glb",
   "size": 49862812,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_The_Winding_Tree_20260307_texture.glb",
@@ -518,12 +548,7 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_Verdant_Stone_Plateau_20260912_texture.glb",
   "size": 15989844,
-  "new": true
- },
- {
-  "path": "originais/Meshy_AI_verdian_sapling_guardian_20261210_animate.glb",
-  "size": 64100496,
-  "new": true
+  "new": false
  },
  {
   "path": "originais/Meshy_AI_苔原岩石_20260612_texture.glb",
@@ -533,6 +558,11 @@ globalThis.GLB_LISTA = [
  {
   "path": "originais/Meshy_AI_黑红士兵_20261117_animated_mixamo_All_animation.glb",
   "size": 2720132,
+  "new": false
+ },
+ {
+  "path": "originais/monge-ancestral.glb",
+  "size": 3794768,
   "new": true
  },
  {
@@ -604,6 +634,16 @@ globalThis.GLB_LISTA = [
   "path": "originais/sentinela.glb",
   "size": 9371820,
   "new": false
+ },
+ {
+  "path": "originais/sprite-folha-musgo.glb",
+  "size": 96490652,
+  "new": true
+ },
+ {
+  "path": "originais/tita-crepusculo.glb",
+  "size": 38098088,
+  "new": true
  },
  {
   "path": "originais/toco.glb",

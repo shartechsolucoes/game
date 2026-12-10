@@ -395,8 +395,58 @@
             .filter(Boolean),
         ),
       ];
-      const TIPOS = ['Planta', 'Pedra', 'Criatura', 'Construção', 'Arma', 'Portal', 'Personagem', 'Outro'];
+      const TIPOS = [
+        'Árvore',
+        'Planta',
+        'Pedra',
+        'Casa',
+        'Comércio',
+        'Construção',
+        'Criatura',
+        'Personagem',
+        'Arma',
+        'Portal',
+        'Outro',
+      ];
       const TIPOS_KEY = 'visualizador-tipos';
+      /**
+       * Versão das categorias, gravada junto em etiquetas.json. A 2 separou Árvore de Planta e Casa e Comércio de
+       * Construção: arquivo sem a versão (inclusive o salvo por uma aba aberta antes da mudança) é convertido ao abrir. A 3 levou as
+       * casas e os comércios da aba Construções para as abas próprias.
+       */
+      const VERSAO_TIPOS = 3;
+      /** Aba do editor sugerida ao escolher o tipo. */
+      const ABA_DO_TIPO = {
+        Árvore: 'trees',
+        Planta: 'plants',
+        Pedra: 'rocks',
+        Casa: 'homes',
+        Comércio: 'shops',
+        Construção: 'build',
+        Criatura: 'creatures',
+        Portal: 'portals',
+      };
+      const TIPOS_V2 = {
+        'originais/arvore-retorcida.glb': 'Árvore',
+        'originais/Meshy_AI_Emerald_Canopy_20260528_texture.glb': 'Árvore',
+        'originais/Meshy_AI_Forest_Trio_20261102_texture.glb': 'Árvore',
+        'originais/Meshy_AI_Icebolt_Tree_20260605_texture.glb': 'Árvore',
+        'originais/Meshy_AI_Snowcrowned_Pine_20260905_texture.glb': 'Árvore',
+        'originais/Meshy_AI_Verdant_Crown_20260610_texture.glb': 'Árvore',
+        'originais/Meshy_AI_Pine_Tree_Pattern_20261203_texture.glb': 'Árvore',
+        'originais/casa-toco.glb': 'Casa',
+        'originais/Meshy_AI_Arcane_Bazaar_Concept_Sheet_20261029_texture.glb': 'Comércio',
+        'originais/Meshy_AI_Tattered_Desert_Canopy_20260925_texture.glb': 'Comércio',
+      };
+      function converterTipos() {
+        for (const k of Object.keys(tipos)) if (tipos[k] === 'Planta' && jogo[k]?.aba === 'trees') tipos[k] = 'Árvore';
+        for (const [k, t] of Object.entries(TIPOS_V2))
+          if (!tipos[k] || tipos[k] === 'Planta' || tipos[k] === 'Construção') tipos[k] = t;
+      }
+      function converterAbas() {
+        for (const [k, j] of Object.entries(jogo))
+          if (j.aba === 'build' && (tipos[k] === 'Casa' || tipos[k] === 'Comércio')) j.aba = ABA_DO_TIPO[tipos[k]];
+      }
       const tipoIn = document.getElementById('tipoIn');
       const tipoFilter = document.getElementById('tipoFilter');
       let tipos = {};
@@ -419,6 +469,8 @@
         ['trees', 'Árvores'],
         ['plants', 'Plantas'],
         ['rocks', 'Rochas'],
+        ['homes', 'Casas'],
+        ['shops', 'Comércios'],
         ['build', 'Construções'],
         ['blocks', 'Blocos'],
         ['creatures', 'Monstros'],
@@ -448,7 +500,7 @@
           fetch('/etiquetas', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ etiquetas: tags, tipos, jogo, parametros }),
+            body: JSON.stringify({ versaoTipos: VERSAO_TIPOS, etiquetas: tags, tipos, jogo, parametros }),
           }).catch(() => {});
         }, 250);
       }
@@ -462,6 +514,11 @@
             tipos = d.tipos ?? tipos;
             jogo = d.jogo ?? jogo;
             parametros = mesclarParametros(d.parametros);
+            if ((d.versaoTipos ?? 1) < VERSAO_TIPOS) {
+              if ((d.versaoTipos ?? 1) < 2) converterTipos();
+              converterAbas();
+              salvarNoArquivo();
+            }
             try {
               localStorage.setItem(PAR_KEY, JSON.stringify(parametros));
             } catch {}
@@ -943,9 +1000,12 @@
       });
       tagFilter.onchange = () => renderList();
       document.getElementById('tagExport').onclick = () => {
-        const blob = new Blob([JSON.stringify({ etiquetas: tags, tipos, jogo, parametros }, null, 1)], {
-          type: 'application/json',
-        });
+        const blob = new Blob(
+          [JSON.stringify({ versaoTipos: VERSAO_TIPOS, etiquetas: tags, tipos, jogo, parametros }, null, 1)],
+          {
+            type: 'application/json',
+          },
+        );
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = 'etiquetas.json';
@@ -959,6 +1019,11 @@
       abaIn.innerHTML = ABAS.map(([id, nome]) => '<option value="' + id + '">' + nome + '</option>').join('');
       destinoIn.innerHTML = DESTINOS.map(([id, nome]) => '<option value="' + id + '">' + nome + '</option>').join('');
       abaIn.addEventListener('change', syncDestino);
+      tipoIn.addEventListener('change', () => {
+        if (!ABA_DO_TIPO[tipoIn.value]) return;
+        abaIn.value = ABA_DO_TIPO[tipoIn.value];
+        abaIn.dispatchEvent(new Event('change'));
+      });
 
       // ---- Escala no jogo: altura (m) do modelo no tamanho 1x do editor, comparada com o personagem. ----
       /** Igual a ALTURA_PADRAO em scripts/preparar-meshy.mjs: vale quando o modelo não tem altura escolhida. */
@@ -969,6 +1034,8 @@
         plants: 1.5,
         rocks: 3,
         build: 4,
+        homes: 5,
+        shops: 4,
         blocks: 1,
         portals: 4.5,
       };

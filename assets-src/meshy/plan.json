@@ -1,26 +1,74 @@
 {
   "_comentario": "Modelos a gerar com scripts/meshy-generate.mjs: nome do arquivo no jogo -> imagem desta pasta e opções. polycount é o alvo de triângulos; texture_prompt troca a cor/material da textura.",
-  "portal-runico": { "image": "portal2.jpg", "polycount": 25000 },
-  "arco-pedra": { "image": "portal3.jpg", "polycount": 20000 },
-  "pilar-sinos": { "image": "totem.jpg", "polycount": 12000 },
-  "casa-toco": { "image": "casa01.jpg", "polycount": 25000 },
-  "torre": { "image": "contrução.jpg", "polycount": 30000 },
-  "placa": { "image": "placa.jpg", "polycount": 6000 },
-  "toco": { "image": "tronco.jpg", "polycount": 6000 },
-  "ponte-madeira": { "image": "ponte.jpg", "polycount": 15000 },
+  "portal-runico": {
+    "image": "portal2.jpg",
+    "polycount": 25000
+  },
+  "arco-pedra": {
+    "image": "portal3.jpg",
+    "polycount": 20000
+  },
+  "pilar-sinos": {
+    "image": "totem.jpg",
+    "polycount": 12000
+  },
+  "casa-toco": {
+    "image": "casa01.jpg",
+    "polycount": 25000
+  },
+  "torre": {
+    "image": "contrução.jpg",
+    "polycount": 30000
+  },
+  "placa": {
+    "image": "placa.jpg",
+    "polycount": 6000
+  },
+  "toco": {
+    "image": "tronco.jpg",
+    "polycount": 6000
+  },
+  "ponte-madeira": {
+    "image": "ponte.jpg",
+    "polycount": 15000
+  },
   "ambar-cristais": {
     "image": "cristal vermelho.jpg",
     "polycount": 12000,
     "texture_prompt": "stylized hand-painted game asset: glowing translucent amber crystals, warm honey orange and golden yellow with bright inner light, growing out of dark grey rock"
   },
-  "pilar-musgo": { "image": "pedras4.jpg", "polycount": 20000 },
-  "rocha-penhasco": { "image": "pedras3.jpg", "polycount": 15000 },
-  "cerejeira-bonsai": { "image": "arvore-cerejeira.jpg", "polycount": 30000 },
-  "arvore-retorcida": { "image": "arvore3.jpg", "polycount": 30000 },
-  "arbusto-redondo": { "image": "arbusto.jpg", "polycount": 15000 },
-  "criatura-folha": { "image": "699b2dec51b85debb18eac4f17556a55.jpg", "polycount": 10000 },
-  "golem-pedra": { "image": "mostros.jpg", "polycount": 15000 },
-  "aranha-gelo": { "image": "monstros.jpg", "polycount": 15000 },
+  "pilar-musgo": {
+    "image": "pedras4.jpg",
+    "polycount": 20000
+  },
+  "rocha-penhasco": {
+    "image": "pedras3.jpg",
+    "polycount": 15000
+  },
+  "cerejeira-bonsai": {
+    "image": "arvore-cerejeira.jpg",
+    "polycount": 30000
+  },
+  "arvore-retorcida": {
+    "image": "arvore3.jpg",
+    "polycount": 30000
+  },
+  "arbusto-redondo": {
+    "image": "arbusto.jpg",
+    "polycount": 15000
+  },
+  "criatura-folha": {
+    "image": "699b2dec51b85debb18eac4f17556a55.jpg",
+    "polycount": 10000
+  },
+  "golem-pedra": {
+    "image": "mostros.jpg",
+    "polycount": 15000
+  },
+  "aranha-gelo": {
+    "image": "monstros.jpg",
+    "polycount": 15000
+  },
   "sempre-verde": {
     "image": "sempre-verde.jpg",
     "polycount": 25000,
@@ -30,5 +78,35 @@
     "image": "cacto-dourado.jpg",
     "polycount": 15000,
     "texture_prompt": "stylized hand-painted golden barrel cactus, warm golden yellow with soft short spines, matte finish"
+  },
+  "monge-ancestral": {
+    "polycount": 150000
+  },
+  "guardiao-muda": {
+    "polycount": 150000
+  },
+  "gatinho-brasa": {
+    "polycount": 150000
+  },
+  "guardiao-pedra-brasa": {
+    "polycount": 150000
+  },
+  "behemoth-chifrudo": {
+    "polycount": 150000
+  },
+  "sprite-folha-musgo": {
+    "polycount": 150000
+  },
+  "behemoth-garra-terra": {
+    "polycount": 150000
+  },
+  "tita-crepusculo": {
+    "polycount": 150000
+  },
+  "chifre-cintilante": {
+    "polycount": 150000
+  },
+  "golem-magma-chibi": {
+    "polycount": 150000
   }
 }

@@ -24,6 +24,8 @@ type Category =
   | 'plants'
   | 'rocks'
   | 'crystals'
+  | 'homes'
+  | 'shops'
   | 'build'
   | 'house'
   | 'blocks'
@@ -45,6 +47,8 @@ const CATEGORY_ICONS: Record<Category, string> = {
   blocks: `<path d="M6 30 H58 V54 H6 Z" fill="#b5523a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M6 42 H58 M22 30 V42 M42 30 V42 M14 42 V54 M32 42 V54 M50 42 V54" stroke="#1c1a16" stroke-width="2"/><path d="M14 14 H50 V30 H14 Z" fill="#c8643f" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M32 14 V30" stroke="#1c1a16" stroke-width="2"/>`,
   build: `<path d="M8 56 V30 L32 10 L56 30 V56 Z" fill="#c9a26a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M4 32 L32 8 L60 32" stroke="#b5523a" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M26 56 V40 H38 V56 Z" fill="#5a3a20" stroke="#1c1a16" stroke-width="2"/>`,
   house: `<path d="M10 58 V30 H54 V58 Z" fill="#c08a52" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M10 37 H54 M10 44 H54 M10 51 H54" stroke="#6a4428" stroke-width="2"/><path d="M4 32 L32 8 L60 32 Z" fill="#c4553a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M26 58 V42 H38 V58 Z" fill="#3a2414" stroke="#1c1a16" stroke-width="2"/>`,
+  homes: `<path d="M42 10 H50 V24 H42 Z" fill="#8f8c88" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M10 58 V30 H54 V58 Z" fill="#efe3c8" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M4 32 L32 8 L60 32 Z" fill="#c4553a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M16 58 V42 H28 V58 Z" fill="#6a4428" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M35 40 H48 V50 H35 Z" fill="#8cc4d4" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/>`,
+  shops: `<path d="M10 28 H54 V58 H10 Z" fill="#c9a26a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M16 36 H48 V46 H16 Z" fill="#4a3220" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M6 12 H58 V26 H6 Z" fill="#efe3c8" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M6 12 H17 V26 H6 Z M27 12 H37 V26 H27 Z M47 12 H58 V26 H47 Z" fill="#7a4fb0"/><circle cx="24" cy="42" r="4" fill="#e0a43a"/><circle cx="33" cy="42" r="4" fill="#5cbf3a"/><circle cx="42" cy="42" r="4" fill="#c4553a"/>`,
   objects: `<path d="M32 6 L56 18 V44 L32 58 L8 44 V18 Z" fill="#e0a43a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M8 18 L32 30 L56 18 M32 30 V58" stroke="#1c1a16" stroke-width="2" fill="none"/>`,
   creatures: `<path d="M10 50 Q8 26 32 18 Q56 26 54 50 Z" fill="#6a5a4a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><path d="M22 18 L18 6 L28 15 M42 18 L46 6 L36 15" fill="#e0a43a" stroke="#1c1a16" stroke-width="2" stroke-linejoin="round"/><circle cx="25" cy="34" r="4" fill="#ffd36a"/><circle cx="39" cy="34" r="4" fill="#ffd36a"/>`,
 };
@@ -81,6 +85,8 @@ function sideKeysFor(category: Category): HTMLElement[] {
     case 'paint':
       return [size()];
     case 'build':
+    case 'homes':
+    case 'shops':
     case 'house':
       return [rotate(), keyHint(['C'], 'stack', 'Empilhar')];
     default:
@@ -95,6 +101,8 @@ const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'plants', label: 'Plantas' },
   { id: 'rocks', label: 'Rochas' },
   { id: 'creatures', label: 'Monstros' },
+  { id: 'homes', label: 'Casas' },
+  { id: 'shops', label: 'Comércios' },
   { id: 'build', label: 'Construções' },
   { id: 'house', label: 'Casa (tábuas, paredes, telhado)' },
 ];

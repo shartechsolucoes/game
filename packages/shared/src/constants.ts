@@ -94,8 +94,8 @@ export const POSITION_HISTORY_MS = 500;
 export const RESPAWN_MS = 5000;
 /** Regeneração de energia por segundo (todas as classes). */
 export const ENERGY_REGEN_PER_SEC = 45;
-/** Raio da esfera usada para testar acerto de tiro (hitscan) contra um jogador (m). */
-export const HIT_SPHERE_RADIUS = 0.55;
+/** Raio do corpo de um jogador para acertos (m): cilindro dos pés à cabeça. */
+export const PLAYER_HIT_RADIUS = 0.5;
 
 // Mercador e economia (Pepitas)
 /** Distância máxima até o mercador para abrir a loja ou negociar (m). */
@@ -118,9 +118,29 @@ export const CREATURE_KINDS = [
   'lagarto-brasa',
   'umbraelys',
   'filhote-ametista',
+  'monge-ancestral',
+  'guardiao-muda',
+  'gatinho-brasa',
+  'guardiao-pedra-brasa',
+  'behemoth-chifrudo',
+  'sprite-folha-musgo',
+  'behemoth-garra-terra',
+  'tita-crepusculo',
+  'chifre-cintilante',
+  'golem-magma-chibi',
 ] as const;
 export type CreatureKind = (typeof CREATURE_KINDS)[number];
 export const CREATURE_LABELS: Record<CreatureKind, string> = {
+  'monge-ancestral': 'Monge ancestral',
+  'guardiao-muda': 'Guardião da muda',
+  'gatinho-brasa': 'Gatinho de brasa',
+  'guardiao-pedra-brasa': 'Guardião de pedra em brasa',
+  'behemoth-chifrudo': 'Behemoth chifrudo',
+  'sprite-folha-musgo': 'Sprite de folha e musgo',
+  'behemoth-garra-terra': 'Behemoth de garra de terra',
+  'tita-crepusculo': 'Titã do crepúsculo',
+  'chifre-cintilante': 'Chifre cintilante',
+  'golem-magma-chibi': 'Golem de magma chibi',
   'golem-cristal': 'Golem de cristal',
   'golem-pedra': 'Golem de pedra',
   'aranha-gelo': 'Aranha de gelo',
@@ -132,10 +152,36 @@ export const CREATURE_LABELS: Record<CreatureKind, string> = {
 export function isCreatureKind(kind: unknown): kind is CreatureKind {
   return typeof kind === 'string' && (CREATURE_KINDS as readonly string[]).includes(kind);
 }
+/**
+ * Corpo de cada monstro na escala 1 (m): altura do modelo desenhado e raio medido nele (cauda e pontas de fora). O
+ * cliente desenha com esta altura e o servidor confere os acertos com o mesmo corpo. Monstro novo: meça o modelo.
+ */
+export const CREATURE_BODY: Record<CreatureKind, { height: number; radius: number }> = {
+  'golem-cristal': { height: 1.9, radius: 1.1 },
+  'golem-pedra': { height: 2.2, radius: 0.9 },
+  'aranha-gelo': { height: 1.3, radius: 0.7 },
+  'criatura-folha': { height: 1.1, radius: 0.6 },
+  'lagarto-brasa': { height: 0.2, radius: 0.6 },
+  umbraelys: { height: 2.0, radius: 0.9 },
+  'filhote-ametista': { height: 0.8, radius: 0.6 },
+  'monge-ancestral': { height: 2.1, radius: 0.6 },
+  'guardiao-muda': { height: 2.7, radius: 0.7 },
+  'gatinho-brasa': { height: 0.8, radius: 0.6 },
+  'guardiao-pedra-brasa': { height: 2.4, radius: 0.8 },
+  'behemoth-chifrudo': { height: 2.4, radius: 1.7 },
+  'sprite-folha-musgo': { height: 1.0, radius: 0.6 },
+  'behemoth-garra-terra': { height: 2.4, radius: 1.5 },
+  'tita-crepusculo': { height: 3.0, radius: 1.7 },
+  'chifre-cintilante': { height: 1.0, radius: 0.6 },
+  'golem-magma-chibi': { height: 1.2, radius: 0.6 },
+};
+/** Corpo do monstro na escala dele. Nunca mais baixo que 0,6 m: um lagarto de 20 cm seria quase impossível de acertar. */
+export function creatureBody(kind: string | undefined, scale = 1): { height: number; radius: number } {
+  const b = CREATURE_BODY[isCreatureKind(kind) ? kind : CREATURE_KINDS[0]];
+  return { height: Math.max(0.6, b.height * scale), radius: b.radius * scale };
+}
 export const CREATURE_COUNT = 6;
 export const CREATURE_MAX_HP = 120;
-export const CREATURE_HEIGHT = 1.2;
-export const CREATURE_HIT_RADIUS = 0.8;
 export const CREATURE_WANDER_SPEED = 1.1;
 export const CREATURE_WANDER_RADIUS = 6;
 

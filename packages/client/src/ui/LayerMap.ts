@@ -433,6 +433,8 @@ const PROP_INFO = new Map(MESHY_CATALOG.map((m) => [`g-${m.slug}`, { aba: m.aba,
 /** Cor e raio (fração da altura) de cada aba no mapa; a ordem é a de desenho (as copas por cima). */
 const PROP_STYLE: [aba: string, color: string, radius: number][] = [
   ['build', 'rgba(150, 140, 128, 0.95)', 0.3],
+  ['homes', 'rgba(176, 112, 78, 0.95)', 0.3],
+  ['shops', 'rgba(142, 104, 178, 0.95)', 0.3],
   ['blocks', 'rgba(150, 140, 128, 0.95)', 0.3],
   ['terrain', 'rgba(140, 136, 128, 0.9)', 0.3],
   ['rocks', 'rgba(138, 136, 130, 0.9)', 0.3],

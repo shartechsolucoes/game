@@ -31,6 +31,12 @@ const ERRO_SIMPLIFICACAO = '0.005';
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 
 /** Conta os triângulos de todas as malhas do arquivo. */
+/** Modelo com esqueleto (skin): a redução do meshoptimizer apaga os ossos, então esses ficam sem simplificar. */
+async function temEsqueleto(caminho) {
+  const doc = await io.read(caminho);
+  return doc.getRoot().listSkins().length > 0;
+}
+
 async function contarTriangulos(caminho) {
   const doc = await io.read(caminho);
   let tris = 0;
@@ -64,7 +70,7 @@ for (const arquivo of arquivos) {
   const saida = join(OUT, `${nome}.glb`);
   const alvo = plano[nome]?.polycount ?? PADRAO_TRIANGULOS;
   const antes = await contarTriangulos(entrada);
-  const razao = Math.min(1, alvo / Math.max(antes, 1));
+  const razao = (await temEsqueleto(entrada)) ? 1 : Math.min(1, alvo / Math.max(antes, 1));
 
   const args = [
     CLI,

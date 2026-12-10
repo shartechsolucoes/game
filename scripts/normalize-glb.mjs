@@ -27,11 +27,14 @@ export async function normalizeGlb(path) {
     pivot.addChild(child);
   }
   scene.addChild(pivot);
-  // ...e depois a transformação de todos os nós é assada nos vértices das malhas.
-  await doc.transform(flatten());
-  for (const node of doc.getRoot().listNodes()) clearNodeTransform(node);
-  for (const node of doc.getRoot().listNodes()) {
-    if (!node.getMesh() && node.listChildren().length === 0) node.dispose(); // nós vazios que sobraram
+  // Com esqueleto (skin) o ajuste fica no nó-pai: assar nos vértices e apagar nós vazios quebraria os ossos.
+  if (doc.getRoot().listSkins().length === 0) {
+    // ...e depois a transformação de todos os nós é assada nos vértices das malhas.
+    await doc.transform(flatten());
+    for (const node of doc.getRoot().listNodes()) clearNodeTransform(node);
+    for (const node of doc.getRoot().listNodes()) {
+      if (!node.getMesh() && node.listChildren().length === 0) node.dispose(); // nós vazios que sobraram
+    }
   }
   await io.write(path, doc);
   return { height, width: (max[0] - min[0]) * s, depth: (max[2] - min[2]) * s };
