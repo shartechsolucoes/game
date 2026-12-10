@@ -10,10 +10,14 @@ import basicAuth from 'express-basic-auth';
 import {
   LAYER_ROOM,
   PORTAL_LAYERS,
+  WORLD_BLOCKED_TOOLS,
+  WORLD_MAX_ITEMS,
   buildLayout,
+  cleanWorldItem,
   existingLayer,
   getLayer1Custom,
   getLayerCustom,
+  isWorldLayer,
   setLayer1Custom,
   setLayerCustom,
   type LayerCustomData,
@@ -38,6 +42,7 @@ import {
   validUsername,
   verifyPassword,
 } from './auth.ts';
+import { canBuildWorld, canEnterWorld, editsSince, ensureWorld, inOrder, recordEdit, worldRev } from './worlds.ts';
 import { LayerRoom } from './rooms/LayerRoom.ts';
 
 // .env fica na raiz do projeto (vale para src/ em dev e dist/ em produção).
@@ -93,7 +98,44 @@ const server = new Server({
     });
     // Mapa editado de qualquer camada.
     app.get('/api/layer-custom/:id', (req, res) => {
-      res.json(getLayerCustom(existingLayer(req.params.id)));
+      const layerId = existingLayer(req.params.id);
+      // Mundo de jogador só para quem entra nele (rota abaixo).
+      if (isWorldLayer(layerId)) return void res.status(403).json({ error: 'Esse mundo está fechado.' });
+      res.json(getLayerCustom(layerId));
+    });
+    /** Nome de quem pede, se pode entrar no mundo; senão já responde o erro. */
+    const worldVisitor = async (req: express.Request, res: express.Response) => {
+      const name = nameFromHeader(req.headers.authorization) ?? '';
+      try {
+        const info = await ensureWorld(Number(req.params.id));
+        if (info && canEnterWorld(info, name)) return { info, name };
+        res.status(info ? 403 : 404).json({ error: info ? 'Esse mundo está fechado.' : 'Esse mundo não existe.' });
+      } catch {
+        res.status(503).json({ error: 'Mundo indisponível no momento.' });
+      }
+      return null;
+    };
+    // Mundo de jogador: nome, dono, mapa e o número da última edição já contida nele.
+    app.get('/api/world/:id', async (req, res) => {
+      const v = await worldVisitor(req, res);
+      if (!v) return;
+      const { info, name } = v;
+      res.json({
+        ...info,
+        canBuild: canBuildWorld(info, name),
+        rev: worldRev(info.layerId),
+        custom: getLayerCustom(info.layerId),
+      });
+    });
+    // O que mudou no mundo depois de `since`; edits null = recarregar.
+    app.get('/api/world-edits/:id', async (req, res) => {
+      const v = await worldVisitor(req, res);
+      if (!v) return;
+      res.json({
+        canBuild: canBuildWorld(v.info, v.name),
+        rev: worldRev(v.info.layerId),
+        edits: editsSince(v.info.layerId, Number(req.query.since)),
+      });
     });
 
     // Contas: cadastro, login e conferência do token. Tentativas por IP são limitadas (anti força bruta).
@@ -190,16 +232,34 @@ const server = new Server({
       }
     });
 
-    // Editor de mapas: só administradores (token de uma conta listada em ADMIN_USERS).
-    app.use('/dev', (req, res, next) => {
+    // Editor de mapas: só administradores (token de uma conta listada em ADMIN_USERS). No mundo de um jogador, o dono.
+    app.use('/dev', async (req, res, next) => {
       const name = nameFromHeader(req.headers.authorization);
       if (!name) return void res.status(401).json({ ok: false, error: 'Faça login.' });
+      const layerId = Number(req.path.split('/')[2]);
+      if (isWorldLayer(layerId)) {
+        try {
+          const info = await ensureWorld(layerId);
+          if (info && canBuildWorld(info, name) && /^\/layer-(item|clear)\//.test(req.path)) return next();
+        } catch {
+          return void res.status(503).json({ ok: false, error: 'Banco indisponível' });
+        }
+        return void res.status(403).json({ ok: false, error: 'Só o dono constrói neste mundo.' });
+      }
       if (!isAdmin(name)) {
         console.warn(`[editor] acesso negado a ${name}`);
         return void res.status(403).json({ ok: false, error: 'Só administradores editam o mapa.' });
       }
       next();
     });
+    /** Edições da mesma camada em fila (ver inOrder). */
+    const queued =
+      (handler: (req: express.Request<{ id: string }>, res: express.Response) => Promise<void>) =>
+      (req: express.Request<{ id: string }>, res: express.Response) =>
+        void inOrder(existingLayer(req.params.id), () => handler(req, res)).catch((err) => {
+          console.error('[editor] falha na edição', err);
+          if (!res.headersSent) res.status(500).json({ ok: false });
+        });
     // Modo construtor: salva o que foi montado no banco (tabela layer_custom).
     app.use(express.json({ limit: '2mb' }));
     app.post('/dev/save-layer/:id', async (req, res) => {
@@ -294,166 +354,199 @@ const server = new Server({
     } as const;
     /** Tipos de pincelada de volume aceitos no lote (sem `kind` é corte de rocha). */
     const VOLUME_KINDS = new Set(['add', 'raise', 'lower', 'flat', 'level', 'smooth', 'ramp', 'box']);
-    app.post('/dev/layer-item/:id', async (req, res) => {
-      const layerId = existingLayer(req.params.id);
-      const { op, tool, item } = req.body as {
-        op?: string;
-        tool?: keyof typeof ITEM_KEYS;
-        item?: { x?: number; z?: number; y?: number; yaw?: number; kind?: string };
-      };
-      const key = tool ? ITEM_KEYS[tool] : undefined;
-      if (!key || (op !== 'add' && op !== 'remove') || typeof item?.x !== 'number' || typeof item?.z !== 'number') {
-        res.status(400).json({ ok: false });
-        return;
-      }
-      if (
-        key === 'portals' &&
-        (!(PORTAL_LAYERS as readonly number[]).includes(Number(item.kind)) || Number(item.kind) === layerId)
-      ) {
-        res.status(400).json({ ok: false, error: 'Destino do portal inválido.' });
-        return;
-      }
-      const existing = getLayerCustom(layerId);
-      // Primeira edição de portais: a lista começa com os de fábrica da camada, que passam a ser editáveis como os demais.
-      const seeded =
-        key === 'portals' && !existing.portals
-          ? buildLayout(layerId, { deferRelief: true }).portals.map((p) => ({
-              x: p.x,
-              z: p.z,
-              yaw: p.yaw ?? 0,
-              kind: String(p.targetLayer),
-            }))
-          : null;
-      const list = [...(seeded ?? existing[key] ?? [])] as {
-        x: number;
-        z: number;
-        y?: number;
-        yaw?: number;
-        kind?: string;
-      }[];
-      // Remover em pincel: vários blocos numa operação só (cada um com x, y, z numéricos; sem repetir os já cavados).
-      // Pinceladas de volume (com `radius`) também vêm em lote (scripts que montam ilhas inteiras): um backup só.
-      const batch = (req.body as { items?: unknown }).items;
-      if (key === 'dug' && op === 'add' && Array.isArray(batch)) {
-        const have = new Set(list.map((o) => `${Math.floor(o.x)},${Math.floor(o.y ?? 0)},${Math.floor(o.z)}`));
-        const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-        for (const b of batch.slice(0, 2000) as Record<string, unknown>[]) {
-          if (!num(b?.x) || !num(b.y) || !num(b.z)) continue;
-          const [x, y, z] = [b.x, b.y, b.z] as number[];
-          if (num(b.radius) && (b.radius as number) > 0 && (b.radius as number) <= 40) {
-            const edit: Record<string, number | string> = { x, y, z, radius: b.radius as number };
-            if (typeof b.kind === 'string' && VOLUME_KINDS.has(b.kind)) edit.kind = b.kind;
-            for (const f of ['height', 'yaw', 'delta', 'length'] as const) if (num(b[f])) edit[f] = b[f] as number;
-            // Obra de pedra do editor (ponte, escada): as pinceladas dela saem juntas.
-            if (typeof b.group === 'string' && /^[a-z0-9-]{1,40}$/.test(b.group)) edit.group = b.group;
-            list.push(edit as { x: number; z: number });
-            continue;
-          }
-          const k = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
-          if (have.has(k)) continue;
-          have.add(k);
-          list.push({ x, y, z });
+    app.post(
+      '/dev/layer-item/:id',
+      queued(async (req, res) => {
+        const layerId = existingLayer(req.params.id);
+        const { op, tool, item } = req.body as {
+          op?: string;
+          tool?: keyof typeof ITEM_KEYS;
+          item?: { x?: number; z?: number; y?: number; yaw?: number; kind?: string };
+        };
+        const key = tool ? ITEM_KEYS[tool] : undefined;
+        if (!key || (op !== 'add' && op !== 'remove') || typeof item?.x !== 'number' || typeof item?.z !== 'number') {
+          res.status(400).json({ ok: false });
+          return;
         }
-      } else if (op === 'add') {
-        // Um monstro por ponto: colocar de novo no mesmo lugar troca o que estava ali (não empilha).
-        if (key === 'creatures') {
-          for (let i = list.length - 1; i >= 0; i--) {
-            if (Math.hypot(list[i].x - item.x!, list[i].z - item.z!) < 0.5) list.splice(i, 1);
-          }
+        if (
+          key === 'portals' &&
+          (!(PORTAL_LAYERS as readonly number[]).includes(Number(item.kind)) || Number(item.kind) === layerId)
+        ) {
+          res.status(400).json({ ok: false, error: 'Destino do portal inválido.' });
+          return;
         }
-        list.push(
-          key === 'portals'
-            ? {
-                x: item.x,
-                z: item.z,
-                yaw: typeof item.yaw === 'number' ? item.yaw : 0,
-                kind: String(Number(item.kind)),
+        const world = isWorldLayer(layerId);
+        // Mundo de jogador: nada do que dá itens, XP ou depende do mapa principal, e só números dentro do limite.
+        const cleanItem = world ? cleanWorldItem(item) : item;
+        if (
+          world &&
+          (!cleanItem ||
+            WORLD_BLOCKED_TOOLS.includes(tool!) ||
+            ['terrain', 'sculpt', 'tunnels', 'pickups', 'creatures', 'portals'].includes(key) ||
+            (key === 'surfacePaint' && !'dgrp'.includes(String(cleanItem.kind || '?'))) ||
+            (key === 'dug' && cleanItem.kind !== undefined && !VOLUME_KINDS.has(String(cleanItem.kind))))
+        ) {
+          res.status(400).json({ ok: false, error: 'Isso não pode ser colocado no seu mundo.' });
+          return;
+        }
+        const existing = getLayerCustom(layerId);
+        // Primeira edição de portais: a lista começa com os de fábrica da camada, que passam a ser editáveis como os demais.
+        const seeded =
+          key === 'portals' && !existing.portals
+            ? buildLayout(layerId, { deferRelief: true })
+                .portals.filter((p) => !p.fixed)
+                .map((p) => ({ x: p.x, z: p.z, yaw: p.yaw ?? 0, kind: String(p.targetLayer) }))
+            : null;
+        const list = [...(seeded ?? existing[key] ?? [])] as {
+          x: number;
+          z: number;
+          y?: number;
+          yaw?: number;
+          kind?: string;
+        }[];
+        // Remover em pincel: vários blocos numa operação só (cada um com x, y, z numéricos; sem repetir os já cavados).
+        // Pinceladas de volume (com `radius`) também vêm em lote (scripts que montam ilhas inteiras): um backup só.
+        const batch = (req.body as { items?: unknown }).items;
+        const before = list.length;
+        if (key === 'dug' && op === 'add' && Array.isArray(batch)) {
+          const have = new Set(list.map((o) => `${Math.floor(o.x)},${Math.floor(o.y ?? 0)},${Math.floor(o.z)}`));
+          const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+          for (const raw of batch.slice(0, 2000) as Record<string, unknown>[]) {
+            const b = (world ? cleanWorldItem(raw) : raw) as Record<string, unknown>;
+            if (!num(b?.x) || !num(b.y) || !num(b.z)) continue;
+            const [x, y, z] = [b.x, b.y, b.z] as number[];
+            if (num(b.radius) && (b.radius as number) > 0 && (b.radius as number) <= 40) {
+              const edit: Record<string, number | string> = { x, y, z, radius: b.radius as number };
+              if (typeof b.kind === 'string' && VOLUME_KINDS.has(b.kind)) edit.kind = b.kind;
+              for (const f of ['height', 'yaw', 'delta', 'length'] as const) if (num(b[f])) edit[f] = b[f] as number;
+              // Obra de pedra do editor (ponte, escada): as pinceladas dela saem juntas.
+              if (typeof b.group === 'string' && /^[a-z0-9-]{1,40}$/.test(b.group)) edit.group = b.group;
+              list.push(edit as { x: number; z: number });
+              continue;
+            }
+            const k = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+            if (have.has(k)) continue;
+            have.add(k);
+            list.push({ x, y, z });
+          }
+        } else if (op === 'add') {
+          // Um monstro por ponto: colocar de novo no mesmo lugar troca o que estava ali (não empilha).
+          if (key === 'creatures') {
+            for (let i = list.length - 1; i >= 0; i--) {
+              if (Math.hypot(list[i].x - item.x!, list[i].z - item.z!) < 0.5) list.splice(i, 1);
+            }
+          }
+          list.push(
+            key === 'portals'
+              ? {
+                  x: item.x,
+                  z: item.z,
+                  yaw: typeof item.yaw === 'number' ? item.yaw : 0,
+                  kind: String(Number(item.kind)),
+                }
+              : (cleanItem as { x: number; z: number }),
+          );
+        } else {
+          // Peças empilhadas dividem o mesmo (x,z): a altura, o giro e o tipo é que as diferenciam.
+          // Remover em lote (`items`, Ctrl+Z de uma passada inteira): um backup só. Tira sempre o mais recente igual.
+          const targets = (Array.isArray(batch) ? batch.slice(0, 2000) : [item]) as (typeof item)[];
+          for (const t of targets) {
+            if (typeof t?.x !== 'number' || typeof t.z !== 'number') continue;
+            const g = (t as { group?: unknown }).group;
+            const same = (o: (typeof list)[number]) =>
+              key === 'pieces'
+                ? o.y === t.y && o.yaw === t.yaw && o.kind === t.kind
+                : // Pincelada de obra de pedra: várias no mesmo (x,z); só sai a da mesma obra, altura e tipo.
+                  typeof g !== 'string' ||
+                  ((o as { group?: string }).group === g &&
+                    o.y === t.y &&
+                    (o.kind ?? undefined) === (t.kind ?? undefined));
+            for (let i = list.length - 1; i >= 0; i--) {
+              const o = list[i];
+              if (Math.abs(o.x - t.x) < 0.01 && Math.abs(o.z - t.z) < 0.01 && same(o)) {
+                list.splice(i, 1);
+                break;
               }
-            : (item as { x: number; z: number }),
-        );
-      } else {
-        // Peças empilhadas dividem o mesmo (x,z): a altura, o giro e o tipo é que as diferenciam.
-        // Remover em lote (`items`, Ctrl+Z de uma passada inteira): um backup só. Tira sempre o mais recente igual.
-        const targets = (Array.isArray(batch) ? batch.slice(0, 2000) : [item]) as (typeof item)[];
-        for (const t of targets) {
-          if (typeof t?.x !== 'number' || typeof t.z !== 'number') continue;
-          const g = (t as { group?: unknown }).group;
-          const same = (o: (typeof list)[number]) =>
-            key === 'pieces'
-              ? o.y === t.y && o.yaw === t.yaw && o.kind === t.kind
-              : // Pincelada de obra de pedra: várias no mesmo (x,z); só sai a da mesma obra, altura e tipo.
-                typeof g !== 'string' ||
-                ((o as { group?: string }).group === g &&
-                  o.y === t.y &&
-                  (o.kind ?? undefined) === (t.kind ?? undefined));
-          for (let i = list.length - 1; i >= 0; i--) {
-            const o = list[i];
-            if (Math.abs(o.x - t.x) < 0.01 && Math.abs(o.z - t.z) < 0.01 && same(o)) {
-              list.splice(i, 1);
-              break;
             }
           }
         }
-      }
-      const payload = { ...existing, [key]: list } as LayerCustomData;
-      try {
-        markLag(`backup (${op} ${tool})`);
-        await backupLayerCustom(layerId, existing);
-        markLag(`salvar no banco (${op} ${tool})`);
-        await saveLayerCustom(layerId, payload);
-      } catch (err) {
-        console.error('[editor] falha ao salvar no banco', err);
-        res.status(503).json({ ok: false });
-        return;
-      }
-      markLag(`antes de setLayerCustom (${op} ${tool})`);
-      const t0 = performance.now();
-      setLayerCustom(layerId, payload);
-      markLag(`depois de setLayerCustom (${op} ${tool}, ${Math.round(performance.now() - t0)} ms)`);
-      console.log(`[editor] Camada ${layerId}: ${op} ${tool} (${list.length} ${key})`);
-      res.json({ ok: true });
-    });
+        if (world && op === 'add' && list.length > WORLD_MAX_ITEMS) {
+          res.status(400).json({ ok: false, error: 'Limite de itens deste tipo atingido no seu mundo.' });
+          return;
+        }
+        const payload = { ...existing, [key]: list } as LayerCustomData;
+        try {
+          markLag(`backup (${op} ${tool})`);
+          if (!world) await backupLayerCustom(layerId, existing);
+          markLag(`salvar no banco (${op} ${tool})`);
+          await saveLayerCustom(layerId, payload);
+        } catch (err) {
+          console.error('[editor] falha ao salvar no banco', err);
+          res.status(503).json({ ok: false });
+          return;
+        }
+        markLag(`antes de setLayerCustom (${op} ${tool})`);
+        const t0 = performance.now();
+        setLayerCustom(layerId, payload);
+        if (world) {
+          const touched = op === 'add' ? list.slice(before) : Array.isArray(batch) ? batch.slice(0, 2000) : [item];
+          recordEdit(layerId, {
+            by: nameFromHeader(req.headers.authorization) ?? '',
+            op,
+            tool: tool!,
+            items: touched.map(cleanWorldItem).filter((i) => i !== null),
+          });
+        }
+        markLag(`depois de setLayerCustom (${op} ${tool}, ${Math.round(performance.now() - t0)} ms)`);
+        console.log(`[editor] Camada ${layerId}: ${op} ${tool} (${list.length} ${key})`);
+        res.json({ ok: true });
+      }),
+    );
 
     // Limpa todos os itens do editor da camada (pedras, colunas, árvores, grama, caminhos, escadas, terreno...),
     // mantendo a estrutura do mapa (blocos abertos, portal e mercador). O mapa anterior vai para o backup.
-    app.post('/dev/layer-clear/:id', async (req, res) => {
-      const layerId = existingLayer(req.params.id);
-      const existing = getLayerCustom(layerId);
-      const payload = {
-        rocks: [],
-        pillars: [],
-        mushrooms: [],
-        trees: [],
-        grass: [],
-        props: [],
-        ceilingLights: [],
-        paths: [],
-        islands: [],
-        steps: [],
-        pickups: [],
-        creatures: [],
-        terrain: [],
-        surfacePaint: [],
-        pieces: [],
-        tunnels: [],
-        sculpt: [],
-        openCells: existing.openCells ?? [],
-        portals: existing.portals,
-        portal: existing.portal,
-        merchant: existing.merchant,
-      } as LayerCustomData;
-      try {
-        await backupLayerCustom(layerId, existing);
-        await saveLayerCustom(layerId, payload);
-      } catch (err) {
-        console.error('[editor] falha ao limpar o mapa', err);
-        res.status(503).json({ ok: false });
-        return;
-      }
-      setLayerCustom(layerId, payload);
-      console.log(`[editor] Camada ${layerId}: todos os itens removidos`);
-      res.json({ ok: true });
-    });
+    app.post(
+      '/dev/layer-clear/:id',
+      queued(async (req, res) => {
+        const layerId = existingLayer(req.params.id);
+        const existing = getLayerCustom(layerId);
+        const payload = {
+          rocks: [],
+          pillars: [],
+          mushrooms: [],
+          trees: [],
+          grass: [],
+          props: [],
+          ceilingLights: [],
+          paths: [],
+          islands: [],
+          steps: [],
+          pickups: [],
+          creatures: [],
+          terrain: [],
+          surfacePaint: [],
+          pieces: [],
+          tunnels: [],
+          sculpt: [],
+          openCells: existing.openCells ?? [],
+          portals: existing.portals,
+          portal: existing.portal,
+          merchant: existing.merchant,
+        } as LayerCustomData;
+        try {
+          await backupLayerCustom(layerId, existing);
+          await saveLayerCustom(layerId, payload);
+        } catch (err) {
+          console.error('[editor] falha ao limpar o mapa', err);
+          res.status(503).json({ ok: false });
+          return;
+        }
+        setLayerCustom(layerId, payload);
+        recordEdit(layerId, { by: '', op: 'clear', tool: '', items: [] });
+        console.log(`[editor] Camada ${layerId}: todos os itens removidos`);
+        res.json({ ok: true });
+      }),
+    );
 
     if (MONITOR_PASSWORD) {
       app.use('/monitor', basicAuth({ users: { [MONITOR_USER]: MONITOR_PASSWORD }, challenge: true }), monitor());

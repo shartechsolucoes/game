@@ -274,7 +274,9 @@
 
       <div id="lock-hint" class="lock-hint frame panel">Clique na tela para jogar</div>
 
-      <div id="interact-hint" class="interact-hint frame panel" hidden>Pressione <kbd>E</kbd> para negociar</div>
+      <div id="interact-hint" class="interact-hint frame panel" hidden>
+        Pressione <kbd>E</kbd> para falar com o mercador
+      </div>
 
       <div id="death-overlay" class="death-overlay" hidden>
         <div class="frame panel">
@@ -318,20 +320,47 @@
     <div id="shop-overlay" class="shop-overlay" hidden>
       <div class="shop-panel frame panel">
         <div class="shop-header">
-          <h2>Mercador das Grutas</h2>
+          <h2>Mercador</h2>
           <div class="shop-wallet">Pepitas: <strong id="shop-pepitas">0</strong></div>
           <button id="shop-close" class="shop-close" type="button" aria-label="Fechar">×</button>
         </div>
         <p id="shop-error" class="error" role="alert"></p>
-        <div class="shop-columns">
-          <section>
-            <h3>À venda</h3>
-            <ul id="shop-catalog" class="shop-list"></ul>
+        <div class="shop-body">
+          <section class="shop-world">
+            <div class="shop-item-info">
+              <strong id="shop-world-title">Seu próprio mundo</strong>
+              <small id="shop-world-text"></small>
+            </div>
+            <button id="shop-world-btn" class="shop-buy" type="button"></button>
           </section>
-          <section>
-            <h3>Seus itens</h3>
-            <ul id="shop-inventory" class="shop-list"></ul>
+          <section id="shop-friends" class="shop-friends" hidden>
+            <h3>Amigos no seu mundo <small id="shop-guest-count"></small></h3>
+            <form id="shop-invite" class="shop-invite">
+              <input
+                id="shop-invite-name"
+                maxlength="32"
+                autocomplete="off"
+                placeholder="Nome do jogador"
+                aria-label="Nome do jogador"
+              />
+              <button class="shop-buy" type="submit">Convidar</button>
+            </form>
+            <ul id="shop-guests" class="shop-list"></ul>
           </section>
+          <section id="shop-visits" class="shop-friends" hidden>
+            <h3>Mundos de amigos</h3>
+            <ul id="shop-visit-list" class="shop-list"></ul>
+          </section>
+          <div class="shop-columns">
+            <section>
+              <h3>À venda</h3>
+              <ul id="shop-catalog" class="shop-list"></ul>
+            </section>
+            <section>
+              <h3>Seus itens</h3>
+              <ul id="shop-inventory" class="shop-list"></ul>
+            </section>
+          </div>
         </div>
         <p class="hint">Esc para fechar</p>
       </div>

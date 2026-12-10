@@ -12,6 +12,7 @@ import {
   portalClearance,
   portalFloor,
   PORTAL_RADIUS,
+  OWN_WORLD,
   caveDescentRoute,
   type LevelLayout,
   type MoveState,
@@ -80,8 +81,8 @@ function arrive(level: LevelLayout, portal: Portal, label: string): MoveState {
 const l1 = buildLayout(1);
 const cave = l1.cave!;
 check(
-  'a ilha não tem portal de fábrica: a Subterra se alcança a pé',
-  l1.portals.length === 0,
+  'nenhum portal da ilha leva à Subterra: ela se alcança a pé',
+  l1.portals.every((p) => p.targetLayer === OWN_WORLD),
   `${l1.portals.length} portais`,
 );
 // O fundo da sala, onde ficava o portal e hoje começa a descida.

@@ -43,7 +43,10 @@ import {
   PICKUP_KINDS,
   PICKUP_SIZE_KINDS,
   type PickupSize,
+  MERCHANT_STALL,
   PORTAL_LAYERS,
+  isWorldLayer,
+  type WorldEdit,
   SUBTERRA_LAYER,
   portalClearance,
   portalFloor,
@@ -405,7 +408,9 @@ export class Editor {
     for (const q of level.props ?? []) this.addExisting('prop', q.x, q.z, { kind: q.kind, scale: q.scale, yaw: q.yaw });
     for (const p of level.pickups ?? []) this.addExisting('pickup', p.x, p.z, { kind: p.kind, y: p.y });
     for (const c of level.creatures ?? []) this.addExisting('creature', c.x, c.z, { kind: c.kind, scale: c.scale });
-    for (const p of level.portals)
+    // Portais do próprio jogo ficam fora do editor: não se movem nem se removem.
+    this.fixedPortals = level.portals.filter((p) => p.fixed);
+    for (const p of level.portals.filter((q) => !q.fixed))
       this.addExisting('portal', p.x, p.z, { yaw: p.yaw ?? 0, kind: String(p.targetLayer) });
   }
 
@@ -842,7 +847,7 @@ export class Editor {
    * no mesmo passo de desfazer dos pontos da trilha e num pedido só ao servidor (um backup).
    */
   private carveTrail() {
-    if (this.layerId !== 1 || !this.trailRoad.carve || this.trailId.startsWith(WHEAT_PREFIX)) return;
+    if (!this.voxel || !this.trailRoad.carve || this.trailId.startsWith(WHEAT_PREFIX)) return;
     const pts = this.items.filter((i) => i.tool === 'trail' && i.kind === this.trailId);
     if (pts.length < 2) return;
     const halfWidth = pts[0].radius ?? TRAIL_HALF_WIDTH;
@@ -1236,17 +1241,16 @@ export class Editor {
     eye: { x: number; y: number; z: number },
     dir: { x: number; y: number; z: number },
   ) {
-    if (!this.active) return;
-
     if (this.terrainDirty && performance.now() - this.lastRebuild >= TERRAIN_REBUILD_MS) {
       this.terrainDirty = false;
       this.lastRebuild = performance.now();
       // Camada 1 e Subterra: terreno de voxels (a Subterra com o teto de rocha).
-      if (this.layerId === 1 || this.layerId === SUBTERRA_LAYER) rebuildLevel1Terrain(this.scene, this.level);
+      if (this.voxel || this.layerId === SUBTERRA_LAYER) rebuildLevel1Terrain(this.scene, this.level);
       // A remontagem prende a página; o soltar do botão só chega depois dela. Sem isto, o tempo preso contava como
       // botão segurado e um clique virava duas pinceladas (a segunda mais funda, no buraco recém-aberto).
       this.lastDigAt = performance.now();
     }
+    if (!this.active) return; // o terreno acima também muda pelo que os outros constroem
 
     this.feetY = feet.y;
     this.aimEye = { x: eye.x, y: eye.y, z: eye.z };
@@ -1537,7 +1541,7 @@ export class Editor {
       return;
     }
     if (this.tool === 'bridge' || this.tool === 'stoneStairs') {
-      if (this.layerId !== 1) {
+      if (!this.voxel) {
         this.onStatus('Ponte e escada de pedra só estão disponíveis na Camada 1.');
         return;
       }
@@ -1641,7 +1645,7 @@ export class Editor {
     // Tamanho padrão da ferramenta vezes o multiplicador escolhido (o nível usa os mesmos campos ao carregar).
     const extra = this.defaults(this.tool);
     const hm = this.level.heightmap;
-    if (PAINT_TOOLS[this.tool] && hm?.surface && this.tool !== 'createGround' && this.layerId !== 1) {
+    if (PAINT_TOOLS[this.tool] && hm?.surface && this.tool !== 'createGround' && !this.voxel) {
       const stroke = { x, z, radius: extra.radius ?? 3, kind: extra.kind ?? '' };
       if (applySurfacePaint({ ...hm, surface: hm.surface }, [stroke]) === hm.surface) {
         this.onStatus('Nada mudou aqui: já é esse tipo de chão ou está fora do limite do mapa.');
@@ -1656,7 +1660,7 @@ export class Editor {
     // Dentro de uma caverna cavada, o item fica no chão da caverna (abaixo do relevo), não na superfície do morro.
     const caveDrop = this.aimFloorY - groundHeight(this.level, x, z);
     // Em cima de rocha criada (Criar, Elevar), fica no topo dela.
-    const onEdit = caveDrop < -0.3 || (caveDrop > 0.3 && this.layerId === 1);
+    const onEdit = caveDrop < -0.3 || (caveDrop > 0.3 && this.voxel);
     const flatTool =
       PAINT_TOOLS[this.tool] || SCULPT_TOOLS[this.tool] || this.tool === 'tunnel' || this.tool === 'trail';
     if (y === 0 && onEdit && !flatTool) {
@@ -1689,13 +1693,16 @@ export class Editor {
   private syncLevel() {
     const of = (tool: EditorTool) => this.items.filter((i) => i.tool === tool);
     // Antes do relevo: o chão da Camada 1 fica plano em volta dos portais.
-    this.level.portals = of('portal').map((i) => ({
-      x: i.x,
-      z: i.z,
-      radius: PORTAL_RADIUS,
-      targetLayer: Number(i.kind) || 1,
-      yaw: i.yaw ?? 0,
-    }));
+    this.level.portals = [
+      ...of('portal').map((i) => ({
+        x: i.x,
+        z: i.z,
+        radius: PORTAL_RADIUS,
+        targetLayer: Number(i.kind) || 1,
+        yaw: i.yaw ?? 0,
+      })),
+      ...this.fixedPortals,
+    ];
     this.level.rocks = of('rock').map((i) => ({
       x: i.x,
       z: i.z,
@@ -1723,14 +1730,14 @@ export class Editor {
       delta: i.delta ?? 0,
     }));
     const hm = this.level.heightmap;
-    if (this.layerId === 1 && hm) {
+    if (this.voxel && hm) {
       // Camada 1: Elevar/Rebaixar e Aplainar/Alisar sobre a caverna já esculpida; a malha é refeita no próximo quadro.
       this.level.sculpt = this.items
         .filter((i) => SCULPT_TOOLS[i.tool])
         .map((i) => ({ x: i.x, z: i.z, radius: i.radius ?? 2, kind: i.kind ?? 'smooth', y: i.y }));
-      const base = layer1Base().hm;
+      const world = isWorldLayer(this.layerId);
       // Túneis: a sala fixa da caverna mais os túneis cavados no editor.
-      const fixed = layer1Base().tiles;
+      const fixed = world ? [] : layer1Base().tiles;
       const dug = this.items
         .filter((i) => i.tool === 'tunnel')
         .map((i) => ({ x: i.x, z: i.z, y: i.y ?? 0, yaw: i.yaw ?? 0 }))
@@ -1776,7 +1783,8 @@ export class Editor {
       const onlyDug = hm === this.reliefHm && restSig === this.reliefRestSig;
       if (this.reliefTimer) clearTimeout(this.reliefTimer);
       this.reliefTimer = undefined;
-      if (reliefSig !== this.reliefSig && onlyDug && !this.reliefNow) {
+      // No mundo de um jogador o relevo de base é fixo (buildWorld): não há mar nem lagos para refazer.
+      if (!world && reliefSig !== this.reliefSig && onlyDug && !this.reliefNow) {
         // Igual ao servidor (LayerRoom): o corte vale na hora e os lagos (~1 s) são refeitos quando os cortes param.
         this.reliefTimer = setTimeout(() => {
           this.reliefTimer = undefined;
@@ -1784,7 +1792,8 @@ export class Editor {
           this.syncLevel();
           this.reliefNow = false;
         }, LAYER1_WATER_DEFER_MS);
-      } else if (reliefSig !== this.reliefSig || hm !== this.reliefHm) {
+      } else if (!world && (reliefSig !== this.reliefSig || hm !== this.reliefHm)) {
+        const base = layer1Base().hm;
         this.reliefRestSig = restSig;
         this.reliefSig = reliefSig;
         this.reliefHm = hm;
@@ -1852,7 +1861,10 @@ export class Editor {
         this.level.springCaves = caves;
         void refreshSpringCaves(this.scene, this.level);
       }
-      this.level.solids = [...propColliders(this.level.props), ...springCaveColliders(caves)];
+      this.level.solids = [
+        ...propColliders(this.layerId === 1 ? [...this.level.props, MERCHANT_STALL] : this.level.props),
+        ...springCaveColliders(caves),
+      ];
     }
   }
 
@@ -1904,8 +1916,13 @@ export class Editor {
   }
 
   /** Pincel de volume da ferramenta (só na Camada 1), ou undefined. */
+  /** Terreno de voxels com edições de volume: a ilha principal e os mundos dos jogadores. */
+  private get voxel(): boolean {
+    return this.layerId === 1 || isWorldLayer(this.layerId);
+  }
+
   private volumeTool(tool: EditorTool = this.tool) {
-    return this.layerId === 1 ? VOLUME_TOOLS[tool] : undefined;
+    return this.voxel ? VOLUME_TOOLS[tool] : undefined;
   }
 
   /** Centro da bola de prévia: o ponto mirado; Criar e Aplainar seguram a altura do primeiro clique da passada. */
@@ -1981,14 +1998,75 @@ export class Editor {
     this.syncLevel();
     this.lastDigAt = performance.now(); // a repetição conta depois do cálculo (ver update)
     this.send('add', 'dig', item);
-    // Manchas de grama em cima da edição são refeitas: os tufos sobre o chão que mudou acompanham.
+    this.regrow([item]);
+    this.onStatus(`${vol.label}: área de ${(radius * 2).toFixed(1)} m ${vol.done}. Segure o botão para continuar.`);
+  }
+
+  /** Refaz as manchas de grama em cima das edições: os tufos sobre o chão que mudou acompanham. */
+  private regrow(edits: { x: number; z: number; radius?: number }[]) {
     for (const g of this.items) {
-      if (g.tool !== 'grass' || Math.hypot(g.x - item.x, g.z - item.z) > item.radius * 1.3 + 1.5 * (g.scale ?? 1))
-        continue;
+      if (g.tool !== 'grass') continue;
+      const near = (e: { x: number; z: number; radius?: number }) =>
+        Math.hypot(g.x - e.x, g.z - e.z) <= (e.radius ?? 1) * 1.3 + 1.5 * (g.scale ?? 1);
+      if (!edits.some(near)) continue;
+      this.removeSceneItem('grass', g.x, g.z);
       g.mesh?.dispose();
       g.mesh = this.makeVisual('grass', g.x, g.z, false, { scale: g.scale });
     }
-    this.onStatus(`${vol.label}: área de ${(radius * 2).toFixed(1)} m ${vol.done}. Segure o botão para continuar.`);
+  }
+
+  /** Espera o modelo do item ficar pronto (até 8 s; sem ele, o item aparece como marcador). */
+  private async modelReady(tool: EditorTool, it: Partial<PlacedItem> & { x: number; z: number }) {
+    const key = tool === 'prop' ? it.kind : MODEL_TOOLS.includes(tool) ? tool : undefined;
+    if (!key) return;
+    this.ensureModel(key);
+    for (let n = 0; n < 80 && !this.models.has(key); n++) await new Promise((r) => setTimeout(r, 100));
+    const kind = treeKindOf(it.kind);
+    if (tool === 'tree' && isNatureKind(kind))
+      await loadNatureVariant(this.scene, kind, natureVariant(kind, it.x, it.z)).catch(() => undefined);
+  }
+
+  /** Mostra o que outra pessoa construiu ou tirou neste mundo (já está salvo: nada é enviado). */
+  async applyEdits(edits: WorldEdit[]): Promise<void> {
+    if (!edits.length) return;
+    for (const e of edits) {
+      if (e.op !== 'add') continue;
+      for (const i of e.items) await this.modelReady(e.tool as EditorTool, i);
+    }
+    const shown: PlacedItem[] = [];
+    const ground: { x: number; z: number; radius?: number }[] = [];
+    for (const e of edits) {
+      const tool = e.tool as EditorTool;
+      for (const i of e.items) {
+        if (tool === 'dig') ground.push(i);
+        if (e.op === 'add') {
+          const it: PlacedItem = { ...i, tool };
+          this.items.push(it);
+          shown.push(it);
+          continue;
+        }
+        // A mesma busca do servidor: o mais recente igual.
+        const same = (o: PlacedItem) =>
+          o.tool === tool &&
+          Math.abs(o.x - i.x) < 0.01 &&
+          Math.abs(o.z - i.z) < 0.01 &&
+          (PIECE_TOOLS[tool]
+            ? (o.y ?? 0) === (i.y ?? 0) && (o.yaw ?? 0) === (i.yaw ?? 0) && o.kind === i.kind
+            : !i.group || (o.group === i.group && o.y === i.y && o.kind === i.kind));
+        let k = this.items.length - 1;
+        while (k >= 0 && !same(this.items[k])) k--;
+        if (k < 0) continue;
+        const [it] = this.items.splice(k, 1);
+        it.mesh?.dispose();
+        this.removeSceneItem(it.tool, it.x, it.z, it.y, it.kind);
+        if (this.selected === it) this.selected = null;
+      }
+    }
+    // Primeiro o chão, depois os objetos: eles assentam no relevo já mudado.
+    this.syncLevel();
+    for (const it of shown)
+      if (it.tool !== 'dig' && this.items.includes(it)) it.mesh = this.makeVisual(it.tool, it.x, it.z, false, it);
+    if (ground.length) this.regrow(ground);
   }
 
   /** Plano que melhor passa pelo chão em volta do ponto (Alisar acerta o relevo nele). */
@@ -2064,7 +2142,8 @@ export class Editor {
           }
           // Só 503 (banco fora) vale tentar de novo; recusa (sem permissão, pedido inválido) não muda tentando.
           if (res.status !== 503) {
-            this.onStatus('Erro ao salvar no banco.');
+            const why = (await res.json().catch(() => null)) as { error?: string } | null;
+            this.onStatus(why?.error ?? 'Erro ao salvar no banco.');
             return;
           }
         } catch (err) {
@@ -2081,6 +2160,7 @@ export class Editor {
   }
 
   private terrainDirty = false;
+  private fixedPortals: LevelLayout['portals'] = [];
   /** Entradas do último relevo/água calculados na Camada 1 (ver syncLevel) e o mapa onde foram gravados. */
   private reliefSig = '';
   private reliefRestSig = '';

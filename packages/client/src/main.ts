@@ -9,6 +9,10 @@ import {
   PICKUP_INTERACT_RADIUS,
   setLayerCustom,
   existingLayer,
+  isWorldLayer,
+  WORLD_BLOCKED_TOOLS,
+  type WorldEdit,
+  type WorldInfo,
   isPlayerClass,
   type PlayerClass,
   PLAYER_HEIGHT,
@@ -174,10 +178,25 @@ const transitionOverlay = document.getElementById('transition-overlay') as HTMLD
 const pendingJoin = readPendingJoin();
 const initialLayerId = existingLayer(pendingJoin?.layerId);
 
+/** Estamos no mundo de um jogador (e não na ilha principal)? */
+const inWorld = isWorldLayer(initialLayerId);
+let world: (WorldInfo & { canBuild: boolean; rev: number }) | null = null;
+/** Quem abre o editor: o dono no mundo dele, administradores na ilha. O servidor confere de novo. */
+const canBuild = () => (inWorld ? world?.canBuild === true : isAdmin);
+
 // O mapa da Camada 1 mora no banco: busca antes de montar a cena (sem resposta, fica o JSON embutido).
 try {
-  const res = await fetch(`${serverUrl()}/api/layer-custom/${initialLayerId}`);
-  if (res.ok) setLayerCustom(initialLayerId, await res.json());
+  if (inWorld) {
+    const res = await fetch(`${serverUrl()}/api/world/${initialLayerId}`, { headers: authHeaders() });
+    if (res.ok) {
+      const { custom, ...info } = await res.json();
+      setLayerCustom(initialLayerId, custom);
+      world = info;
+    }
+  } else {
+    const res = await fetch(`${serverUrl()}/api/layer-custom/${initialLayerId}`);
+    if (res.ok) setLayerCustom(initialLayerId, await res.json());
+  }
 } catch {
   console.warn('Mapa do servidor indisponível; usando o embutido.');
 }
@@ -186,17 +205,18 @@ try {
 const { engine, scene, camera, backend } = await createGame(canvas);
 console.info(`Gráficos: ${backend}`);
 if (import.meta.env.DEV) (window as unknown as { __scene: unknown }).__scene = scene;
-const level = buildLevel1(scene);
+const level = buildLevel1(scene, initialLayerId);
+const openAir = initialLayerId === 1 || inWorld;
 if (import.meta.env.DEV) (window as unknown as { __level: unknown }).__level = level;
 // Trilhas de terra do editor (só visual).
 refreshTrails(scene, level);
 // Anéis e respingos onde há água: rios e lagos simulados, o mar e os vales cheios da Camada 1.
-const waterEffects = initialLayerId === 1 ? new WaterEffects(scene, level) : null;
+const waterEffects = openAir ? new WaterEffects(scene, level) : null;
 // Camada 1: nascentes, rios e lagos simulados no servidor (shared/waterSim.ts), desenhados em volta da câmera.
 const simWater = initialLayerId === 1 ? new SimWaterView(scene, level, camera) : null;
 const selfWaterKey = {};
 // Camada 1: pegadas que somem aos poucos na areia e na neve, e neve e areia soprando no ar desses biomas.
-const footprints = initialLayerId === 1 ? new Footprints(scene, level, drawnFloorAt) : null;
+const footprints = openAir ? new Footprints(scene, level, drawnFloorAt) : null;
 const biomeParticles = initialLayerId === 1 ? new BiomeParticles(scene) : null;
 const hud = new Hud(level, initialLayerId);
 // Clique no mapa inteiro (M) teletransporta, só para administradores (o servidor confere de novo).
@@ -220,7 +240,7 @@ const player = new PlayerController(canvas, camera, level, (locked) => hud.setLo
 if (import.meta.env.DEV) (window as unknown as { __player: PlayerController }).__player = player;
 // Em dev, `window.__net.teleport(x, z)` leva o administrador a um ponto (o mesmo do teletransporte pelo mapa).
 if (import.meta.env.DEV) (window as unknown as { __net: Network }).__net = net;
-if (initialLayerId === 1) player.visualFloor = drawnFloorAt; // pés no chão desenhado (só visual)
+if (openAir) player.visualFloor = drawnFloorAt; // pés no chão desenhado (só visual)
 const merchantChamber = level.rooms.find((c) => c.feature === 'merchant');
 
 // Configurações (F10): aplicadas já na tela de entrada e salvas no navegador.
@@ -313,7 +333,8 @@ const editorPanel = new EditorPanel((choice) => {
   closeToolMenu();
 });
 // Camada 1: o mapa não tem tipo de chão, mas a pintura (cor do chão e água) vale lá também.
-editorPanel.setPaintAvailable(!!level.heightmap?.surface || initialLayerId === 1);
+editorPanel.setPaintAvailable(!!level.heightmap?.surface || openAir);
+if (inWorld) editorPanel.setBlocked(WORLD_BLOCKED_TOOLS);
 const toolbar = new Toolbar((tool) => {
   player.setTool(tool === 'axe' || tool === 'pick' || tool === 'hammer' ? tool : null);
   canvas.focus();
@@ -430,6 +451,8 @@ const shop = new ShopUI(
       lockPointer(canvas);
     }
   },
+  (action, layerId) => (action === 'buy' ? net.buyWorld() : net.enterWorld(layerId)),
+  (input) => net.sendWorldGuest(input),
 );
 
 engine.runRenderLoop(() => {
@@ -648,7 +671,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'F2') {
     e.preventDefault();
     if (!editor) return;
-    if (!isAdmin) return; // o editor é só para administradores
+    if (!joined || !canBuild()) return;
     const on = editor.toggle();
     editorPanel.show(on);
     if (on) {
@@ -768,6 +791,42 @@ document.getElementById('logout')?.addEventListener('click', () => {
   location.reload();
 });
 
+let pulling = false;
+let pullAgain = false;
+/** Busca e mostra o que os outros construíram neste mundo, e se ainda podemos construir. */
+async function pullWorld(name: string, playerClass: PlayerClass): Promise<void> {
+  pullAgain = true;
+  if (pulling) return;
+  pulling = true;
+  try {
+    while (pullAgain) {
+      pullAgain = false;
+      const url = `${serverUrl()}/api/world-edits/${initialLayerId}?since=${world?.rev ?? 0}`;
+      const res = await fetch(url, { headers: authHeaders() });
+      if (!res.ok) return;
+      const news = (await res.json()) as { canBuild: boolean; rev: number; edits: WorldEdit[] | null };
+      if (!world || !news.edits || news.edits.some((e) => e.op === 'clear')) {
+        // Mudou coisa demais para acompanhar: carrega o mundo de novo.
+        localStorageSet('ambar.pendingJoin', JSON.stringify({ name, playerClass, layerId: initialLayerId }));
+        transitionOverlay.hidden = false;
+        location.reload();
+        return;
+      }
+      world.rev = news.rev;
+      world.canBuild = news.canBuild;
+      if (!news.canBuild && editor.active) {
+        editor.toggle();
+        editorPanel.show(false);
+      }
+      await editor.applyEdits(news.edits.filter((e) => e.by !== name));
+    }
+  } catch (err) {
+    console.warn('Não deu para buscar as construções novas', err);
+  } finally {
+    pulling = false;
+  }
+}
+
 async function enterLayer(
   name: string,
   playerClass: PlayerClass,
@@ -779,6 +838,12 @@ async function enterLayer(
     await net.join({ name, token: authToken(), layerId, playerClass, fromLayer });
   } catch (err) {
     console.error(err);
+    if (/mundo/i.test(String((err as Error)?.message))) {
+      // Mundo fechado ou que não existe mais: volta para a ilha principal.
+      localStorageSet('ambar.pendingJoin', JSON.stringify({ name, playerClass, layerId: 1 }));
+      location.reload();
+      return false;
+    }
     if (/login/i.test(String((err as Error)?.message))) {
       // O servidor recusou o token (expirou ou é inválido): volta para o login.
       setSession(null);
@@ -794,7 +859,16 @@ async function enterLayer(
   hud.setClass(CLASS_DEFS[playerClass]);
   player.setTemplate(templateFor(playerClass));
   hud.setSpells(SPELLS);
-  hud.setLayerLabel(LAYER_LABELS[layerId] ?? `Camada ${layerId}`);
+  hud.setLayerLabel(world?.name ?? LAYER_LABELS[layerId] ?? `Camada ${layerId}`);
+  if (inWorld) {
+    if (canBuild())
+      hud.addKill(
+        world?.owner === name ? 'Este mundo é seu: F2 abre o modo construtor.' : 'Você pode construir aqui: F2.',
+      );
+    net.onWorldChanged(() => void pullWorld(name, playerClass));
+    // O que foi construído enquanto a página carregava (ou a conexão caiu).
+    void pullWorld(name, playerClass);
+  }
 
   net.onState((state) => {
     const self = state.players.get(net.sessionId);
@@ -894,6 +968,7 @@ async function enterLayer(
     hud.setPepitas(state.pepitas);
     shop.render(state);
   });
+  net.onNotice((e) => hud.addKill(e.text));
   net.onLayerChange((evt) => {
     // Troca de camada via portal: guarda os dados e recarrega a página já na nova camada.
     localStorageSet(

@@ -2,6 +2,7 @@
 
 import type { PlayerClass } from './classes.ts';
 import type { SpellId } from './spells.ts';
+import type { WorldGuest, WorldInfo } from './world.ts';
 
 export const MSG = {
   /** Cliente → servidor: um passo de input. */
@@ -24,6 +25,16 @@ export const MSG = {
   ShopOpen: 'shop:open',
   /** Cliente → servidor: compra ou venda de um item. */
   ShopTrade: 'shop:trade',
+  /** Cliente → servidor: compra um mundo no mercador (só por perto). */
+  WorldBuy: 'world:buy',
+  /** Cliente → servidor: vai para o próprio mundo, pelo mercador. */
+  WorldEnter: 'world:enter',
+  /** Cliente → servidor: mexe na lista de amigos do próprio mundo, pelo mercador. */
+  WorldGuest: 'world:guest',
+  /** Servidor → quem está no mundo: há edições novas ou mudou a permissão (buscar em /api/world-edits). */
+  WorldChanged: 'world:changed',
+  /** Servidor → cliente: aviso curto, mostrado no mural. */
+  Notice: 'notice',
   /** Servidor → cliente: catálogo, inventário e saldo atuais da loja. */
   ShopState: 'shop:state',
   /** Servidor → cliente: o jogador entrou num portal e deve trocar de camada. */
@@ -254,6 +265,12 @@ export interface ShopState {
   pepitas: number;
   inventory: ShopInventoryItem[];
   catalog: ShopCatalogItem[];
+  /** Mundo do jogador, se já comprou um. */
+  world: WorldInfo | null;
+  /** Amigos com entrada no mundo dele. */
+  guests: WorldGuest[];
+  /** Mundos de outros jogadores em que ele pode entrar. */
+  visits: WorldInfo[];
   error?: string;
 }
 
@@ -262,6 +279,22 @@ export interface ShopTradeInput {
   itemKey: string;
   kind: 'buy' | 'sell';
   quantity: number;
+}
+
+/** Pedido do dono sobre a lista de amigos. */
+export interface WorldGuestInput {
+  op: 'invite' | 'remove' | 'build';
+  name: string;
+  build: boolean;
+}
+
+export function parseWorldGuest(raw: unknown): WorldGuestInput | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  const name = typeof r.name === 'string' ? r.name.trim() : '';
+  if (!name || name.length > 32) return null;
+  if (r.op !== 'invite' && r.op !== 'remove' && r.op !== 'build') return null;
+  return { op: r.op, name, build: r.build === true };
 }
 
 /** Valida um pedido de troca vindo da rede. Retorna null se inválido. */

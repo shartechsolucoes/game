@@ -77,8 +77,19 @@ function biomeGrids(): Float32Array[] {
   return softGrids;
 }
 
+let uniform: BiomeId | undefined;
+
+/**
+ * Um bioma só no mapa inteiro, sem lava: os mundos dos jogadores não seguem o desenho da ilha principal. Vale para a
+ * página toda, então só o cliente usa (o servidor tem a ilha e os mundos no mesmo processo).
+ */
+export function setUniformBiome(id: BiomeId | undefined): void {
+  uniform = id;
+}
+
 /** Peso (0–1, somam 1) de cada bioma em (x, z). */
 export function biomeWeights(x: number, z: number): BiomeWeights {
+  if (uniform) return { campos: 0, floresta: 0, deserto: 0, neve: 0, vulcao: 0, [uniform]: 1 };
   const wx = x + (biomeNoise(x / 45 + 3.1, z / 45 - 7.4) - 0.5) * 2 * WARP;
   const wz = z + (biomeNoise(x / 45 - 11.2, z / 45 + 5.6) - 0.5) * 2 * WARP;
   const { cols, rows, cell, minX, minZ } = gridRaw;
@@ -105,7 +116,7 @@ const lavaRaw = (
 
 /** 1 onde o chão da Camada 1 é lava (só visual), 0 fora; vizinho mais próximo. */
 export function lavaAt(x: number, z: number): number {
-  if (!lavaRaw) return 0;
+  if (!lavaRaw || uniform) return 0;
   const i = Math.round((x - lavaRaw.minX) / lavaRaw.cell);
   const j = Math.round((z - lavaRaw.minZ) / lavaRaw.cell);
   if (i < 0 || j < 0 || i >= lavaRaw.cols || j >= lavaRaw.rows) return 0;

@@ -5,7 +5,7 @@ import { PlayerState } from './PlayerState.ts';
 
 export const LayerState = schema(
   {
-    layerId: t.uint8().default(1),
+    layerId: t.uint32().default(1),
     players: t.map(PlayerState),
     creatures: t.map(CreatureState),
     pickups: t.map(PickupState),

@@ -1127,12 +1127,66 @@ body {
 .shop-close:hover {
   color: var(--gold-light);
 }
+.shop-world {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 10px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 208, 99, 0.55);
+  border-radius: 6px;
+  background: rgba(255, 208, 99, 0.08);
+}
+.shop-world .shop-buy:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .shop-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 18px;
-  overflow: auto;
 }
+.shop-body {
+  overflow: auto;
+  padding-right: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 208, 99, 0.5) transparent;
+}
+.shop-friends {
+  margin: 0 0 16px;
+}
+.shop-friends[hidden] {
+  display: none;
+}
+.shop-friends h3 small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.shop-invite {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.shop-invite input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(143, 224, 255, 0.35);
+  border-radius: 6px;
+  background: rgba(4, 10, 20, 0.7);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.shop-build {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.shop-friends h3,
 .shop-columns h3 {
   margin: 0 0 8px;
   font-size: 15px;

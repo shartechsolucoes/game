@@ -8,9 +8,12 @@ import {
   STARTING_PEPITAS,
   SUBTERRA_LAYER,
   SUBTERRA_ORIGIN,
+  WORLD_LAYER_BASE,
+  WORLD_PRICE,
   type ItemKey,
   type LayerCustomData,
   type ShopCatalogItem,
+  type WorldInfo,
 } from '@ambar/shared';
 
 /** Preços do mercador; nome e descrição vêm do catálogo de itens (`ITEMS` no shared). */
@@ -124,6 +127,27 @@ export async function initDatabase(): Promise<void> {
         player_name VARCHAR(32) PRIMARY KEY,
         xp INT UNSIGNED NOT NULL DEFAULT 0,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Mundos comprados, um por jogador. A camada do mundo é WORLD_LAYER_BASE + id; o mapa fica em layer_custom.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_world (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        owner VARCHAR(32) NOT NULL UNIQUE,
+        name VARCHAR(48) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Amigos com entrada em cada mundo.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_world_guest (
+        world_id INT NOT NULL,
+        guest VARCHAR(32) NOT NULL,
+        can_build TINYINT(1) NOT NULL DEFAULT 0,
+        PRIMARY KEY (world_id, guest),
+        KEY by_guest (guest)
       )
     `);
 
@@ -284,12 +308,122 @@ export async function getInventory(playerName: string): Promise<{ key: string; q
   return rows as { key: string; quantity: number }[];
 }
 
-export async function getShopState(
-  playerName: string,
-): Promise<{ pepitas: number; inventory: { key: string; quantity: number }[] }> {
+export async function getShopState(playerName: string): Promise<{
+  pepitas: number;
+  inventory: { key: string; quantity: number }[];
+  world: WorldInfo | null;
+  visits: WorldInfo[];
+}> {
   const pepitas = await ensureWallet(playerName);
   const inventory = await getInventory(playerName);
-  return { pepitas, inventory };
+  return { pepitas, inventory, world: await getWorldOf(playerName), visits: await getVisits(playerName) };
+}
+
+const worldInfo = (r: RowDataPacket): WorldInfo => ({
+  layerId: WORLD_LAYER_BASE + (r.id as number),
+  name: r.name as string,
+  owner: r.owner as string,
+});
+
+/** Mundo pelo número da camada, ou null se não existe. Lança erro se o banco está fora. */
+export async function getWorld(layerId: number): Promise<WorldInfo | null> {
+  if (!pool) throw new Error('Banco indisponível');
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT id, owner, name FROM player_world WHERE id = ?', [
+    layerId - WORLD_LAYER_BASE,
+  ]);
+  return rows[0] ? worldInfo(rows[0]) : null;
+}
+
+/** Mundo do jogador, ou null se ainda não comprou (ou o banco está fora). */
+export async function getWorldOf(playerName: string): Promise<WorldInfo | null> {
+  if (!pool) return null;
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT id, owner, name FROM player_world WHERE owner = ?', [
+    playerName,
+  ]);
+  return rows[0] ? worldInfo(rows[0]) : null;
+}
+
+/** Mundos que convidaram o jogador. */
+async function getVisits(playerName: string): Promise<WorldInfo[]> {
+  if (!pool) return [];
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT w.id, w.owner, w.name FROM player_world_guest g JOIN player_world w ON w.id = g.world_id
+     WHERE g.guest = ? ORDER BY w.name`,
+    [playerName],
+  );
+  return rows.map(worldInfo);
+}
+
+/** Amigos de um mundo. Lança erro se o banco está fora. */
+export async function loadWorldGuests(layerId: number): Promise<{ name: string; build: boolean }[]> {
+  if (!pool) throw new Error('Banco indisponível');
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT guest, can_build FROM player_world_guest WHERE world_id = ? ORDER BY guest',
+    [layerId - WORLD_LAYER_BASE],
+  );
+  return rows.map((r) => ({ name: r.guest as string, build: r.can_build === 1 }));
+}
+
+/** Põe o amigo na lista, ou muda se ele constrói. */
+export async function saveWorldGuest(layerId: number, guest: string, build: boolean): Promise<void> {
+  if (!pool) throw new Error('Banco indisponível');
+  await pool.query(
+    `INSERT INTO player_world_guest (world_id, guest, can_build) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE can_build = VALUES(can_build)`,
+    [layerId - WORLD_LAYER_BASE, guest, build ? 1 : 0],
+  );
+}
+
+export async function deleteWorldGuest(layerId: number, guest: string): Promise<void> {
+  if (!pool) throw new Error('Banco indisponível');
+  await pool.query('DELETE FROM player_world_guest WHERE world_id = ? AND guest = ?', [
+    layerId - WORLD_LAYER_BASE,
+    guest,
+  ]);
+}
+
+/** Compra o mundo do jogador (um por conta) numa transação só: cobra e cria, ou não faz nada. */
+export async function buyWorld(playerName: string): Promise<{ world: WorldInfo } | { error: string }> {
+  if (!pool) return { error: 'O mercador está indisponível no momento.' };
+  // Fora da transação: criar a carteira dentro dela prendia dois cliques seguidos um no outro (deadlock).
+  await ensureWallet(playerName);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    // A carteira travada põe em fila dois cliques seguidos do mesmo jogador.
+    const [wallet] = await conn.query<RowDataPacket[]>(
+      'SELECT pepitas FROM player_wallet WHERE player_name = ? FOR UPDATE',
+      [playerName],
+    );
+    const [owned] = await conn.query<RowDataPacket[]>('SELECT id FROM player_world WHERE owner = ?', [playerName]);
+    const error = owned.length
+      ? 'Você já tem um mundo.'
+      : ((wallet[0]?.pepitas as number | undefined) ?? 0) < WORLD_PRICE
+        ? 'Pepitas insuficientes.'
+        : null;
+    if (error) {
+      await conn.rollback();
+      return { error };
+    }
+    await conn.query('UPDATE player_wallet SET pepitas = pepitas - ? WHERE player_name = ?', [WORLD_PRICE, playerName]);
+    const name = `Mundo de ${playerName}`;
+    const [res] = await conn.query<import('mysql2/promise').ResultSetHeader>(
+      'INSERT INTO player_world (owner, name) VALUES (?, ?)',
+      [playerName, name],
+    );
+    await conn.query(
+      'INSERT INTO trade_log (player_name, item_key, kind, quantity, pepitas_delta) VALUES (?, "world", "buy", 1, ?)',
+      [playerName, -WORLD_PRICE],
+    );
+    await conn.commit();
+    return { world: { layerId: WORLD_LAYER_BASE + res.insertId, name, owner: playerName } };
+  } catch (err) {
+    await conn.rollback();
+    console.error('[db] erro na compra do mundo', err);
+    return { error: 'Erro ao processar a compra.' };
+  } finally {
+    conn.release();
+  }
 }
 
 /** Compra ou venda atômica. Retorna o novo saldo, ou um erro (ex.: pepitas insuficientes). */

@@ -1,4 +1,4 @@
-import type { LevelLayout } from '@ambar/shared';
+import { portalLabel, type LevelLayout } from '@ambar/shared';
 
 /** Graus visíveis de ponta a ponta da faixa. */
 const SPAN_DEG = 180;
@@ -50,7 +50,7 @@ export class Compass {
       this.strip.append(el);
       this.marks.push({ el, deg });
     }
-    for (const p of level.portals) this.addTarget('portal', p.x, p.z, `Portal para a Camada ${p.targetLayer}`);
+    for (const p of level.portals) this.addTarget('portal', p.x, p.z, portalLabel(p.targetLayer));
     for (const r of level.rooms) if (r.feature === 'merchant') this.addTarget('merchant', r.x, r.z, 'Mercador');
     this.quest = this.addTarget('quest', 0, 0, 'Missão');
     this.targets.pop();

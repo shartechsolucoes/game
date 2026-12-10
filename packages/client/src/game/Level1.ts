@@ -28,6 +28,7 @@ import { applyAtmosphere } from './Atmosphere.ts';
 import { createSky, dimAtNight } from './Sky.ts';
 import { createSunLighting } from './Shadows.ts';
 import { createLowPolyTrees } from './Trees.ts';
+import { createMerchantNpc } from './Merchant.ts';
 import { createPortalVisual } from './Portal.ts';
 import { createEditedProps, itemTag } from './Props.ts';
 import { createTunnelModules } from './Pieces.ts';
@@ -47,7 +48,9 @@ import {
   portalClearance,
   portalFloor,
   LAYER_CEILING,
-  buildLayer1,
+  buildLayout,
+  isWorldLayer,
+  setUniformBiome,
   createRng,
   blockSolid,
   digFloor,
@@ -1145,8 +1148,9 @@ function rebuildTunnels(scene: Scene, layout: LevelLayout): void {
  * terreno de voxels em volta da câmera e malha simples ao longe. O GLB não é mais carregado. A física pisa no
  * mesmo mapa de alturas, então o que se vê é o que se pisa.
  */
-export function buildLevel1(scene: Scene): LevelLayout {
-  const layout = buildLayer1();
+export function buildLevel1(scene: Scene, layerId = 1): LevelLayout {
+  if (isWorldLayer(layerId)) setUniformBiome('campos');
+  const layout = buildLayout(layerId);
   level1Scene = scene;
 
   // Dia claro, com o tom da vegetação (verde, areia e terra) no rebote do chão.
@@ -1179,6 +1183,9 @@ export function buildLevel1(scene: Scene): LevelLayout {
   // Árvores colocadas no editor (modelo leve; o tronco tem colisão no shared).
   if (layout.trees?.length) void loadTrees(scene, layout, createRng(11));
 
+  for (const room of layout.rooms) {
+    if (room.feature === 'merchant') createMerchantNpc(scene, room.x, room.z, groundHeight(layout, room.x, room.z));
+  }
   for (const portal of layout.portals) {
     createPortalVisual(
       scene,

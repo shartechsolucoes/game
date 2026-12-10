@@ -21,6 +21,7 @@ import {
   type TreeSyncEvent,
   type WaterSyncEvent,
   type ShopState,
+  type WorldGuestInput,
   type SpellFxEvent,
   type WalletState,
 } from '@ambar/shared';
@@ -160,6 +161,27 @@ export class Network {
 
   onShopState(cb: (state: ShopState) => void) {
     this.room?.onMessage(MSG.ShopState, cb);
+  }
+
+  onNotice(cb: (e: { text: string }) => void) {
+    this.room?.onMessage(MSG.Notice, cb);
+  }
+
+  buyWorld() {
+    this.room?.send(MSG.WorldBuy, {});
+  }
+
+  /** Sem `layerId`, vai ao próprio mundo; com ele, ao de um amigo. */
+  enterWorld(layerId?: number) {
+    this.room?.send(MSG.WorldEnter, { layerId });
+  }
+
+  sendWorldGuest(input: WorldGuestInput) {
+    this.room?.send(MSG.WorldGuest, input);
+  }
+
+  onWorldChanged(cb: () => void) {
+    this.room?.onMessage(MSG.WorldChanged, cb);
   }
 
   onLayerChange(cb: (evt: LayerChangeEvent) => void) {

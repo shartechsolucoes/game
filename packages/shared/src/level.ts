@@ -15,6 +15,16 @@ import {
   LAYER1_CUT_WATER_REACH,
 } from './constants.ts';
 import { isPickupKind, isPickupSize } from './pickups.ts';
+import {
+  MERCHANT_SPOT,
+  MERCHANT_STALL,
+  OWN_WORLD,
+  OWN_WORLD_PORTAL,
+  WORLD_EXIT_PORTAL,
+  WORLD_SEA_LEVEL,
+  isWorldLayer,
+  worldTerrain,
+} from './world.ts';
 import { SUBTERRA, SUBTERRA_LAYER, SUBTERRA_ORIGIN, subterraTerrain } from './subterra.ts';
 import { buildCave, caveAccessDug, caveAccessTrail, caveDescentDug, caveRoomDug, type CaveLayout } from './cave.ts';
 import { propColliders, springCaveColliders, springCaves, type SpringCave } from './props.ts';
@@ -72,6 +82,8 @@ export interface Portal {
   targetLayer: number;
   /** Direção para onde o portal "olha" (para dentro da gruta), quando ele fica encostado numa parede. */
   yaw?: number;
+  /** Portal do próprio jogo: o editor não mexe nele nem o grava na lista de portais da camada. */
+  fixed?: boolean;
   /** Altura (m) perto da qual fica o chão do portal (sala debaixo do morro); sem ela, o relevo (ver portalFloor). */
   y?: number;
 }
@@ -287,9 +299,10 @@ export interface PlacedPortal {
  */
 export const PORTAL_LAYERS: readonly number[] = [1];
 
-/** Camada válida para entrar: a pedida, se existe, senão a 1 (ex.: jogador que saiu do jogo numa camada removida). */
+/** Camada válida para entrar: a pedida, se existe ou é o número de um mundo de jogador (o servidor confere no banco), senão a 1 (ex.: jogador que saiu do jogo numa camada removida). */
 export function existingLayer(layerId: unknown): number {
   const n = Number(layerId);
+  if (isWorldLayer(n)) return n;
   return PORTAL_LAYERS.includes(n) ? n : 1;
 }
 
@@ -1055,12 +1068,19 @@ export function buildLayer1(opts: BuildLayoutOptions = {}): LevelLayout {
     ...editorExtras(custom),
     // Nascentes com a caverna do riacho: o modelo e a colisão da rocha do fundo.
     springCaves: springCaves(custom.surfacePaint),
-    solids: [...propColliders(custom.props ?? []), ...springCaveColliders(springCaves(custom.surfacePaint))],
+    solids: [
+      ...propColliders([...(custom.props ?? []), MERCHANT_STALL]),
+      ...springCaveColliders(springCaves(custom.surfacePaint)),
+    ],
     lavaPools: [],
     lavaMask: true,
     cliffRocks: true,
-    rooms: [],
-    portals: resolvePortals(custom, []), // sem portal de fábrica: a Subterra se alcança a pé
+    rooms: [{ ...MERCHANT_SPOT, radius: 3, feature: 'merchant', wallHeight: 0 }],
+    // O único portal de fábrica leva ao mundo do jogador; a Subterra se alcança a pé.
+    portals: [
+      ...resolvePortals(custom, []),
+      { ...OWN_WORLD_PORTAL, radius: PORTAL_RADIUS, targetLayer: OWN_WORLD, fixed: true },
+    ],
     heightmap: hm,
     seaLevel: hm.seaLevel,
     // Sala da caverna (fixa) + túneis que o editor cavou (ex.: minhoca na parede). Sem repetir a sala.
@@ -1179,11 +1199,57 @@ export function buildSubterra(): LevelLayout {
   };
 }
 
+let worldOpenCells: RectCellSet | undefined;
+
+/**
+ * Mundo de um jogador (world.ts): a ilha inicial mais o que o dono construiu. O relevo de base nunca muda; cavar,
+ * elevar e aplainar são edições de volume (`dug`), como na Camada 1.
+ */
+export function buildWorld(layerId: number): LevelLayout {
+  const hm = worldTerrain();
+  hm.sea ??= seaInfo(hm, WORLD_SEA_LEVEL, undefined);
+  worldOpenCells ??= mapOpenCells(hm);
+  const custom = getLayerCustom(layerId);
+  return {
+    radius: Math.hypot(hm.minX, hm.minZ),
+    openCells: worldOpenCells,
+    rocks: (custom.rocks ?? []).map((r) => ({
+      x: r.x,
+      z: r.z,
+      radius: r.radius ?? 1,
+      height: r.height ?? 1.2,
+      y: r.y,
+      yaw: r.yaw,
+      kind: r.kind,
+    })),
+    pillars: (custom.pillars ?? []).map((p) => ({
+      x: p.x,
+      z: p.z,
+      radius: p.radius ?? 1.4,
+      height: p.height ?? LAYER_CEILING,
+    })),
+    ...editorExtras(custom),
+    pickups: [],
+    creatures: undefined,
+    terrain: [],
+    lavaPools: [],
+    rooms: [],
+    portals: [{ ...WORLD_EXIT_PORTAL, radius: PORTAL_RADIUS, targetLayer: 1, fixed: true }],
+    heightmap: { ...hm },
+    seaLevel: WORLD_SEA_LEVEL,
+    tunnels: [],
+    surfacePaint: custom.surfacePaint ?? [],
+    sculpt: [],
+    dug: custom.dug ?? [],
+  };
+}
+
 /**
  * Layout de uma camada. A Camada 1 é a ilha; a 2 (Subterra) já se monta, mas ainda não está em PORTAL_LAYERS
  * (ninguém entra nela até o cliente desenhar o teto). Qualquer outro número dá a Camada 1.
  */
 export function buildLayout(layerId: number, opts: BuildLayoutOptions = {}): LevelLayout {
+  if (isWorldLayer(layerId)) return buildWorld(layerId);
   if (layerId === SUBTERRA_LAYER) return buildSubterra();
   return buildLayer1(opts);
 }

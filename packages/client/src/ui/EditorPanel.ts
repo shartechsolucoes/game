@@ -457,6 +457,7 @@ export class EditorPanel {
   private tabs = new Map<Category, HTMLButtonElement>();
   private category: Category = 'terrain';
   private paintAvailable = true;
+  private blocked: readonly string[] = [];
 
   /** Menu lateral: itens e teclas do tipo da ferramenta escolhida. */
   private side = document.createElement('aside');
@@ -558,7 +559,7 @@ export class EditorPanel {
   private showCategory(category: Category) {
     this.category = category;
     for (const [id, tab] of this.tabs) tab.classList.toggle('active', id === category);
-    const visible = ITEMS.filter((it) => it.category === category && (!it.paint || this.paintAvailable));
+    const visible = ITEMS.filter((it) => it.category === category && this.available(it));
     for (const item of ITEMS) {
       const btn = this.buttons.get(itemId(item))!;
       const i = visible.indexOf(item);
@@ -574,6 +575,17 @@ export class EditorPanel {
   setPaintAvailable(available: boolean) {
     this.paintAvailable = available;
     this.showCategory(this.category);
+  }
+
+  /** Ferramentas que não existem neste mapa (ver WORLD_BLOCKED_TOOLS); abas que ficam vazias somem. */
+  setBlocked(tools: readonly string[]) {
+    this.blocked = tools;
+    for (const [cat, tab] of this.tabs) tab.hidden = !ITEMS.some((it) => it.category === cat && this.available(it));
+    this.showCategory(this.category);
+  }
+
+  private available(it: MenuItem): boolean {
+    return (!it.paint || this.paintAvailable) && !this.blocked.includes(it.tool);
   }
 
   get contextOpen() {
@@ -678,7 +690,7 @@ export class EditorPanel {
       this.sideCategory = category;
       if (category) {
         this.sideTitle.textContent = CATEGORIES.find((c) => c.id === category)?.label ?? '';
-        const items = ITEMS.filter((it) => it.category === category && (!it.paint || this.paintAvailable));
+        const items = ITEMS.filter((it) => it.category === category && this.available(it));
         this.sideItems.replaceChildren(
           ...items.map((it) => {
             const b = document.createElement('button');

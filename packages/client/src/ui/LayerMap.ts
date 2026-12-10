@@ -12,6 +12,7 @@ import {
   getLiveWater,
   groundHeight,
   isBlockedGround,
+  portalLabel,
   waterFlow,
   waterGrid,
   shapeBounds,
@@ -74,7 +75,7 @@ export function layerLandmarks(level: LevelLayout, layerId: number): Landmark[] 
   const marks: Landmark[] = level.portals.map((p) => ({
     x: p.x,
     z: p.z,
-    label: `Portal › Camada ${p.targetLayer}`,
+    label: portalLabel(p.targetLayer),
     color: 'rgba(190, 120, 255, 0.95)',
     ring: true,
   }));
@@ -211,7 +212,7 @@ function terrainGround(level: LevelLayout, hm: Heightmap): Ground {
   const flow = waterGrid(level) === hm ? waterFlow(level) : undefined;
   const h = (i: number, j: number) => groundHeight(level, minX + i * cell, minZ + j * cell);
   const drawn = (i: number, j: number) => {
-    if (!surface) return true;
+    if (!surface) return level.seaLevel === undefined || (hm.data[j * cols + i] ?? -1e9) / 100 > level.seaLevel;
     if (i < 0 || j < 0 || i >= cols - 1 || j >= rows - 1) return false;
     const k = j * cols + i;
     return surface[k] !== '.' && surface[k + 1] !== '.' && surface[k + cols] !== '.' && surface[k + cols + 1] !== '.';
@@ -260,7 +261,7 @@ function terrainGround(level: LevelLayout, hm: Heightmap): Ground {
         color = MAP_WATER;
       } else {
         // Água pintada sem água (não formou lago) é terra no mapa também.
-        const kindChar = surface?.[k]?.toLowerCase() ?? 'r';
+        const kindChar = surface?.[k]?.toLowerCase() ?? (level.seaLevel === undefined ? 'r' : 'g');
         color = SURFACE_COLORS[kindChar === 'w' ? 'd' : kindChar] ?? SURFACE_COLORS.r;
       }
 

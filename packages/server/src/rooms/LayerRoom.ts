@@ -41,6 +41,8 @@ import {
   MAIN_QUEST,
   QUEST_ORDER,
   existingLayer,
+  isWorldLayer,
+  OWN_WORLD,
   portalFloor,
   QUESTS,
   QUEST_PLACE_CHECK_MS,
@@ -86,6 +88,7 @@ import {
   parseAttack,
   parseInput,
   parseShopTrade,
+  parseWorldGuest,
   parseTeleport,
   solidSpans,
   parseSpell,
@@ -132,10 +135,22 @@ import {
   getCatalog,
   getInventory,
   getShopState,
+  buyWorld,
+  getWorldOf,
   loadPosition,
   savePosition,
   trade,
 } from '../db.ts';
+import {
+  canEnterWorld,
+  ensureWorld,
+  inviteGuest,
+  onWorldEvent,
+  removeGuest,
+  setGuestBuild,
+  worldGuests,
+  type WorldEvent,
+} from '../worlds.ts';
 import { isAdmin, verifyToken } from '../auth.ts';
 import { Creatures } from '../Creatures.ts';
 import { parties, type PartyEvent } from '../Parties.ts';
@@ -174,6 +189,12 @@ interface PlayerRuntime {
   questPlaceAt: number;
   /** Evita reenviar o aviso de troca de camada a cada tick enquanto o jogador está no portal. */
   portalSent: boolean;
+  /** Mundo do jogador (camada), ou 0 se ainda não comprou: é para onde leva o portal "Meu mundo". */
+  worldLayer: number;
+  /** Quando o portal pode avisar de novo que falta comprar o mundo (ms). */
+  portalHintAt: number;
+  /** Há um pedido da lista de amigos em andamento. */
+  guestBusy: boolean;
   /** Tipo de visão do jogador, salvo junto com a posição. */
   view: 'first' | 'third';
   /** Quando o próximo item consumível pode ser usado (ms). */
@@ -215,6 +236,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   private waterFullIn = 0;
 
   private stopParties?: () => void;
+  private stopWorlds?: () => void;
 
   onDispose() {
     if (this.waterSim) {
@@ -224,6 +246,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     this.stopCustomWatch?.();
     if (this.waterTimer) clearTimeout(this.waterTimer);
     this.stopParties?.();
+    this.stopWorlds?.();
   }
 
   private runtime = new Map<string, PlayerRuntime>();
@@ -250,8 +273,10 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }, delay);
   }
 
-  onCreate(options: Partial<JoinOptions>) {
+  async onCreate(options: Partial<JoinOptions>) {
     const layerId = existingLayer(options.layerId);
+    // Mundo de jogador: o mapa vem do banco na primeira vez que a sala abre.
+    if (isWorldLayer(layerId) && !(await ensureWorld(layerId))) throw new Error('Esse mundo não existe.');
     this.state.layerId = layerId;
     // Sala nova com edições ainda sem relevo calculado: abre com o de antes e a thread entrega o novo.
     this.level = buildLayout(layerId, { deferRelief: true });
@@ -313,6 +338,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       const view = (raw as { view?: unknown } | null)?.view;
       if (rt && (view === 'first' || view === 'third')) rt.view = view;
     });
+    this.stopWorlds = onWorldEvent((e) => this.onWorldEvent(e));
     this.stopParties = parties.subscribe((e) => this.onPartyEvent(e));
     this.onMessage(MSG.PartyInvite, (client, raw) => this.handlePartyInvite(client, raw));
     this.onMessage(MSG.PartyAnswer, (client, raw) => {
@@ -332,6 +358,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     });
     this.onMessage(MSG.ShopOpen, (client) => void this.handleShopOpen(client));
     this.onMessage(MSG.ShopTrade, (client, raw) => void this.handleShopTrade(client, raw));
+    this.onMessage(MSG.WorldBuy, (client) => void this.handleWorldBuy(client));
+    this.onMessage(MSG.WorldEnter, (client, raw) => void this.handleWorldEnter(client, raw));
+    this.onMessage(MSG.WorldGuest, (client, raw) => void this.handleWorldGuest(client, raw));
     this.onMessage(MSG.Teleport, (client, raw) => this.handleTeleport(client, raw));
   }
 
@@ -368,13 +397,19 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   }
 
   /** Só entra quem tem token de conta válido (convidados só com ALLOW_GUESTS=1, para testes). */
-  onAuth(_client: Client, options: Partial<JoinOptions>): { name: string } {
+  async onAuth(_client: Client, options: Partial<JoinOptions>): Promise<{ name: string }> {
     // Camada removida (aba antiga pedindo a 2 ou a 3): sem isto, abria outra sala da Camada 1, separada das demais.
-    if (existingLayer(options?.layerId) !== Number(options?.layerId)) throw new Error('Essa camada não existe mais.');
-    const name = verifyToken(options?.token);
-    if (name) return { name };
-    if (process.env.ALLOW_GUESTS === '1') return { name: sanitizeName(options?.name, this.clients.length) };
-    throw new Error('Faça login para entrar.');
+    // Comparação estrita: "1" (texto) abriria outra sala da mesma camada, separada das demais.
+    if (existingLayer(options?.layerId) !== options?.layerId) throw new Error('Essa camada não existe mais.');
+    const name =
+      verifyToken(options?.token) ??
+      (process.env.ALLOW_GUESTS === '1' ? sanitizeName(options?.name, this.clients.length) : null);
+    if (!name) throw new Error('Faça login para entrar.');
+    if (isWorldLayer(options.layerId)) {
+      const world = await ensureWorld(options.layerId);
+      if (!world || !canEnterWorld(world, name)) throw new Error('Esse mundo está fechado.');
+    }
+    return { name };
   }
 
   async onJoin(client: Client, options: Partial<JoinOptions>) {
@@ -400,7 +435,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     player.yaw = Math.random() * Math.PI * 2;
     const spawnX = player.x;
     const spawnZ = player.z;
-    const spawnY = groundHeight(this.level, spawnX, spawnZ);
+    const spawnY = this.spawnFloor(spawnX, spawnZ);
     if (!Number.isFinite(player.y) || player.y < spawnY) player.y = spawnY;
 
     // Veio por um portal: nasce ao lado do portal que leva de volta, olhando para dentro da gruta.
@@ -414,7 +449,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }
 
     // Volta para onde o jogador parou, se foi nesta mesma camada (e não chegou por portal).
+    const worldOf = getWorldOf(player.name).catch(() => null);
     const saved = await loadPosition(player.name).catch(() => null);
+    const worldLayer = (await worldOf)?.layerId ?? 0;
     if (
       !arrival &&
       saved &&
@@ -458,6 +495,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       questLoaded: false,
       questPlaceAt: 0,
       portalSent: false,
+      worldLayer,
+      portalHintAt: 0,
+      guestBusy: false,
       view: saved?.view ?? 'third',
       itemReadyAt: 0,
     });
@@ -607,10 +647,19 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       if (!player || !rt || !player.alive || rt.portalSent) continue;
       for (const portal of this.level.portals) {
         if (Math.hypot(player.x - portal.x, player.z - portal.z) <= portal.radius) {
+          // "Meu mundo" leva cada um para o seu; sem mundo, o portal só avisa onde comprar.
+          const target = portal.targetLayer === OWN_WORLD ? rt.worldLayer : portal.targetLayer;
+          if (!target) {
+            if (now >= rt.portalHintAt) {
+              rt.portalHintAt = now + 8000;
+              client.send(MSG.Notice, { text: 'Você ainda não tem um mundo. Compre o seu no mercador.' });
+            }
+            break;
+          }
           rt.portalSent = true;
           // Atravessar o portal conta aqui, onde o servidor viu o jogador dentro dele (não ao entrar na outra sala).
           this.questProgress(client.sessionId, `portal${portal.targetLayer}`);
-          client.send(MSG.LayerChange, { targetLayer: portal.targetLayer } satisfies LayerChangeEvent);
+          client.send(MSG.LayerChange, { targetLayer: target } satisfies LayerChangeEvent);
           break;
         }
       }
@@ -1388,8 +1437,81 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (!player || !player.alive) return;
     if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
 
-    const { pepitas, inventory } = await getShopState(player.name);
-    client.send(MSG.ShopState, { pepitas, inventory, catalog: getCatalog() } satisfies ShopState);
+    await this.sendShop(client, player.name);
+  }
+
+  private async sendShop(client: Client, playerName: string, error?: string) {
+    const state = await getShopState(playerName);
+    if (state.world) await ensureWorld(state.world.layerId).catch(() => null);
+    client.send(MSG.ShopState, {
+      ...state,
+      guests: state.world ? worldGuests(state.world.layerId) : [],
+      catalog: getCatalog(),
+      error,
+    } satisfies ShopState);
+  }
+
+  private async handleWorldBuy(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player || !player.alive || this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
+    const result = await buyWorld(player.name);
+    const rt = this.runtime.get(client.sessionId);
+    if ('world' in result && rt) {
+      rt.worldLayer = result.world.layerId;
+      console.log(`[mundos] ${player.name} comprou o mundo ${result.world.layerId}`);
+    }
+    await this.sendShop(client, player.name, 'error' in result ? result.error : undefined);
+  }
+
+  /** Vai ao próprio mundo ou, com `layerId`, ao de um amigo que o convidou. */
+  private async handleWorldEnter(client: Client, raw: unknown) {
+    const player = this.state.players.get(client.sessionId);
+    const rt = this.runtime.get(client.sessionId);
+    if (!player?.alive || !rt || rt.portalSent) return;
+    if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
+    const target = Number((raw as { layerId?: unknown } | null)?.layerId ?? rt.worldLayer);
+    const world = await ensureWorld(target).catch(() => null);
+    if (!world || !canEnterWorld(world, player.name)) return this.sendShop(client, player.name, 'Esse mundo fechou.');
+    if (rt.portalSent) return;
+    rt.portalSent = true;
+    client.send(MSG.LayerChange, { targetLayer: target } satisfies LayerChangeEvent);
+  }
+
+  private async handleWorldGuest(client: Client, raw: unknown) {
+    const player = this.state.players.get(client.sessionId);
+    const rt = this.runtime.get(client.sessionId);
+    const input = parseWorldGuest(raw);
+    if (!player?.alive || !rt?.worldLayer || !input || rt.guestBusy) return;
+    if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
+    rt.guestBusy = true;
+    let error: string | null = null;
+    try {
+      await ensureWorld(rt.worldLayer);
+      if (input.op === 'invite') error = await inviteGuest(rt.worldLayer, input.name);
+      else if (input.op === 'build') await setGuestBuild(rt.worldLayer, input.name, input.build);
+      else await removeGuest(rt.worldLayer, input.name);
+    } catch (err) {
+      console.error('[mundos] falha na lista de amigos', err);
+      error = 'Não deu para mudar a lista agora. Tente de novo.';
+    }
+    rt.guestBusy = false;
+    await this.sendShop(client, player.name, error ?? undefined);
+  }
+
+  private onWorldEvent(e: WorldEvent) {
+    if (e.type === 'changed') {
+      if (e.layerId === this.state.layerId) this.broadcast(MSG.WorldChanged, {});
+      return;
+    }
+    if (e.type === 'kick' && e.layerId !== this.state.layerId) return;
+    const name = e.type === 'notice' ? e.to : e.name;
+    this.state.players.forEach((p, id) => {
+      if (p.name !== name) return;
+      const client = this.clientOf(id);
+      if (e.type === 'notice') client?.send(MSG.Notice, { text: e.text });
+      // O cliente tenta voltar, é recusado e vai para a ilha.
+      else client?.leave(UNINVITED_CODE);
+    });
   }
 
   private async handleShopTrade(client: Client, raw: unknown) {
@@ -1400,23 +1522,14 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
 
     const result = await trade(player.name, input.itemKey, input.kind, input.quantity);
-    const inventory = await getInventory(player.name);
-    if ('error' in result) {
-      client.send(MSG.ShopState, {
-        pepitas: await ensureWallet(player.name),
-        inventory,
-        catalog: getCatalog(),
-        error: result.error,
-      } satisfies ShopState);
-      return;
-    }
-    client.send(MSG.ShopState, { pepitas: result.pepitas, inventory, catalog: getCatalog() } satisfies ShopState);
+    await this.sendShop(client, player.name, 'error' in result ? result.error : undefined);
   }
 
   /** Ponto ao lado do portal que leva de volta a `fromLayer`, fora do raio que dispara a troca de camada. */
   private portalArrival(fromLayer: unknown): { x: number; z: number; yaw: number; y?: number } | null {
     if (typeof fromLayer !== 'number') return null;
-    const portal = this.level.portals.find((p) => p.targetLayer === fromLayer);
+    const back = isWorldLayer(fromLayer) ? OWN_WORLD : fromLayer;
+    const portal = this.level.portals.find((p) => p.targetLayer === back);
     if (!portal) return null;
     const yaw = portal.yaw ?? 0;
     // Tenta de longe para perto: o primeiro ponto livre (sem pedra/coluna/parede em cima) serve.
@@ -1456,11 +1569,19 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }).catch(() => {});
   }
 
+  /** Chão do nascimento: o relevo, ou o topo do que foi construído em cima dele (o dono pode erguer a praça). */
+  private spawnFloor(x: number, z: number): number {
+    const y = groundHeight(this.level, x, z);
+    if (!bodyInRock(this.level, x, y, z)) return y;
+    const top = walkFloor(this.level, x, z, 1e4);
+    return Number.isFinite(top) && top < MAX_STAND_Y ? top : y;
+  }
+
   private respawnPlayer(player: PlayerState) {
     const angle = Math.random() * Math.PI * 2;
     player.x = Math.cos(angle) * SPAWN_RADIUS * Math.random();
     player.z = Math.sin(angle) * SPAWN_RADIUS * Math.random();
-    player.y = groundHeight(this.level, player.x, player.z);
+    player.y = this.spawnFloor(player.x, player.z);
     player.vy = 0;
     player.grounded = true;
     player.crouching = false;
@@ -1473,6 +1594,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
 
 /** Código de saída de quem foi derrubado por entrar com a mesma conta em outro lugar. */
 const KICKED_CODE = 4000;
+/** Código de saída de quem o dono tirou da lista de amigos enquanto estava no mundo. */
+const UNINVITED_CODE = 4100;
 
 /** Verdadeiro se o corpo do jogador (pés em `y`) está dentro da rocha: confere joelho, cintura e cabeça. */
 function bodyInRock(level: LevelLayout, x: number, y: number, z: number): boolean {
