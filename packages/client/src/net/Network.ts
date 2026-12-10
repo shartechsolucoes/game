@@ -3,6 +3,8 @@ import {
   LAYER_ROOM,
   MSG,
   type JoinOptions,
+  type HitEvent,
+  type HurtEvent,
   type KillEvent,
   type LayerChangeEvent,
   type InventoryState,
@@ -140,6 +142,16 @@ export class Network {
 
   onKill(cb: (evt: KillEvent) => void) {
     this.room?.onMessage(MSG.Kill, cb);
+  }
+
+  /** O servidor confirmou um acerto seu (marca na mira). */
+  onHit(cb: (e: HitEvent) => void) {
+    this.room?.onMessage(MSG.Hit, cb);
+  }
+
+  /** Você levou dano de outro jogador (de onde veio). */
+  onHurt(cb: (e: HurtEvent) => void) {
+    this.room?.onMessage(MSG.Hurt, cb);
   }
 
   onWallet(cb: (w: WalletState) => void) {

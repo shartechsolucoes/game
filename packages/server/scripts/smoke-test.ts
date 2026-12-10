@@ -10,6 +10,8 @@ import {
   buildLayer1,
   cellKey,
   worldToCell,
+  type HitEvent,
+  type HurtEvent,
   type PlayerInput,
 } from '@ambar/shared';
 
@@ -188,6 +190,28 @@ const readyBefore = me(a).spell1ReadyAt;
 a.send(MSG.Spell, { slot: 1, yaw: me(a).yaw, pitch: 0, rttMs: 20 });
 await sleep(100);
 check('magia em recarga é ignorada', me(a).spell1ReadyAt === readyBefore);
+
+// Confirmação de acerto: A vai para junto de B (teletransporte de administrador; em dev, sem ADMIN_USERS, vale para toda
+// conta) e golpeia. A recebe a marca de acerto, com o dano que B perdeu de verdade, e B recebe de onde veio.
+let hit: HitEvent | null = null;
+let hurt: HurtEvent | null = null;
+a.onMessage(MSG.Hit, (ev: HitEvent) => (hit = ev));
+b.onMessage(MSG.Hurt, (ev: HurtEvent) => (hurt = ev));
+a.send(MSG.Teleport, { x: me(b).x, z: me(b).z - 1.5 });
+await sleep(500);
+if (Math.hypot(me(a).x - me(b).x, me(a).z - me(b).z) < 2) {
+  const before = me(b).hp;
+  a.send(MSG.Attack, { yaw: 0, pitch: 0, rttMs: 20 });
+  await sleep(250);
+  const lost = before - me(b).hp;
+  const got = hit as HitEvent | null;
+  check(
+    'quem acerta recebe a confirmação com o dano certo',
+    lost > 0 && got?.amount === lost,
+    `B perdeu ${lost}, aviso ${got?.amount}`,
+  );
+  check('quem leva o golpe recebe de onde veio', (hurt as HurtEvent | null)?.amount === lost);
+} else console.log('PULA  confirmação de acerto (a conta de teste não é administradora)');
 
 await a.leave();
 await sleep(1000); // a saída passa pelo servidor (que salva o jogador) antes de chegar a B

@@ -11,11 +11,13 @@ export class ActionWatcher {
   /** `skipAttack`: o próprio jogador já toca o golpe no clique, sem esperar o servidor. */
   constructor(private skipAttack = false) {}
 
-  check(p: NetPlayer, character: Character | null) {
+  /** `onAttack`: roda a cada golpe aceito (o arco do golpe dos outros jogadores). */
+  check(p: NetPlayer, character: Character | null, onAttack?: () => void) {
     const now = p.attackReadyAt;
     const last = this.last;
     this.last = now;
-    if (!character || last === null) return;
-    if (!this.skipAttack && now > last) character.attack();
+    if (last === null || now <= last) return;
+    if (!this.skipAttack) character?.attack();
+    onAttack?.();
   }
 }

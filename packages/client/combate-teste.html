@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Teste do combate</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #8fc4e8;
+      }
+      #game {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .ajuda {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        color: #fff;
+        font: 14px system-ui;
+        text-shadow: 0 1px 2px #000;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="hud">
+      <div id="crosshair" class="crosshair" data-style="rock" aria-hidden="true">
+        <i class="ch-line ch-up"></i><i class="ch-line ch-down"></i><i class="ch-line ch-left"></i
+        ><i class="ch-line ch-right"></i>
+        <i class="ch-dot"></i>
+        <i class="ch-bracket ch-bracket-l"></i><i class="ch-bracket ch-bracket-r"></i>
+        <div class="ch-drop"><i></i><i></i><i></i></div>
+        <i class="ch-pulse"></i>
+        <div class="ch-hit"><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div id="hurt-layer" class="hurt-layer" aria-hidden="true"></div>
+      <div id="dmg-layer" class="dmg-layer" aria-hidden="true"></div>
+    </div>
+    <div class="ajuda">
+      Clique e WASD/setas para mover · 1 pedra · 2 golpe · 3 Faísca · 4 Bola de Fogo · 5 Trovão · 6 Nova · 7 acerto · 8
+      abate · 9 dano recebido · 0 troca a mira
+    </div>
+    <script type="module" src="/src/combate-teste.ts"></script>
+  </body>
+</html>

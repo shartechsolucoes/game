@@ -14,6 +14,10 @@ export const MSG = {
   SpellFx: 'spell:fx',
   /** Servidor → clientes: aviso de abate, para o mural de combate. */
   Kill: 'kill',
+  /** Servidor → atacante: o dano foi aplicado (marca de acerto na mira). Só aviso visual. */
+  Hit: 'hit',
+  /** Servidor → vítima: levou dano de outro jogador (indicador de direção). Só aviso visual. */
+  Hurt: 'hurt',
   /** Servidor → cliente: saldo de Pepitas, enviado ao entrar e após cada troca. */
   Wallet: 'wallet',
   /** Cliente → servidor: pede para abrir a loja do mercador (só funciona por perto). */
@@ -199,6 +203,23 @@ export interface KillEvent {
   killerName: string;
   victimId: string;
   victimName: string;
+}
+
+/** Confirmação de acerto para quem atacou: onde o alvo estava, quanto dano e se foi o golpe final. */
+export interface HitEvent {
+  x: number;
+  y: number;
+  z: number;
+  amount: number;
+  kill: boolean;
+  creature: boolean;
+}
+
+/** Aviso para quem levou dano: de onde veio o ataque (posição do atacante). */
+export interface HurtEvent {
+  x: number;
+  z: number;
+  amount: number;
 }
 
 /** Saldo de Pepitas do jogador. */

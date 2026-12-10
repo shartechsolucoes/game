@@ -253,7 +253,19 @@
         </div>
       </div>
 
-      <div class="crosshair" aria-hidden="true"></div>
+      <!-- Mira: abre ao andar e atirar, muda com a ferramenta, marca o acerto confirmado pelo servidor -->
+      <div id="crosshair" class="crosshair" data-style="rock" aria-hidden="true">
+        <i class="ch-line ch-up"></i><i class="ch-line ch-down"></i><i class="ch-line ch-left"></i
+        ><i class="ch-line ch-right"></i>
+        <i class="ch-dot"></i>
+        <i class="ch-bracket ch-bracket-l"></i><i class="ch-bracket ch-bracket-r"></i>
+        <div class="ch-drop"><i></i><i></i><i></i></div>
+        <i class="ch-pulse"></i>
+        <div class="ch-hit"><i></i><i></i><i></i><i></i></div>
+      </div>
+      <!-- Dano recebido (borda vermelha e de onde veio) e números de dano causado -->
+      <div id="hurt-layer" class="hurt-layer" aria-hidden="true"></div>
+      <div id="dmg-layer" class="dmg-layer" aria-hidden="true"></div>
 
       <div id="lock-hint" class="lock-hint frame panel">Clique na tela para jogar</div>
 

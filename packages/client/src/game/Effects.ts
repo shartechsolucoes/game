@@ -16,14 +16,15 @@ import type { Scene } from '@babylonjs/core/scene';
 import {
   THROW_GRAVITY,
   stepProjectile,
+  waterSurfaceAt,
   type LevelLayout,
   type ProjImpactEvent,
   type ProjSpawnEvent,
   type TreeFelledEvent,
 } from '@ambar/shared';
+import type { CombatFx } from './CombatFx.ts';
+import { sound } from './Sound.ts';
 
-/** Quantos pedaços de pedra podem existir ao mesmo tempo (limite de custo da física). */
-const MAX_DEBRIS = 40;
 /** Duração (s) do balanço da árvore ao levar um golpe. */
 const WOBBLE_S = 0.35;
 
@@ -35,18 +36,22 @@ interface FlyingRock {
   vx: number;
   vy: number;
   vz: number;
+  /** Já espirrou ao entrar na água: no fundo não tem impacto. */
+  wet: boolean;
+  /** Solta o rastro de poeira. */
+  releaseTrail: () => void;
 }
 
 /**
  * Efeitos do corte de árvores e do arremesso de pedras. Quem decide acertos e dano é o servidor;
- * aqui só se desenha: o arco da pedra usa a mesma conta do servidor, e o Havok (carregado só na
- * primeira vez que precisa) cuida da queda do tronco e dos cacos de pedra.
+ * aqui só se desenha: o arco da pedra usa a mesma conta do servidor, o impacto (poeira, faíscas, respingo) vem do
+ * CombatFx, e o Havok (carregado só na primeira vez que precisa) cuida da queda do tronco. Os cacos de pedra do Havok
+ * saíram: a ilha de voxels não tem chão no Havok e eles caíam através do mundo.
  */
 export class Effects {
   private physics: Promise<boolean> | null = null;
   private rocks = new Map<number, FlyingRock>();
   private rockProto?: Mesh;
-  private debris: TransformNode[] = [];
   private wobbles = new Map<TransformNode, number>();
   /** Colisões das árvores derrubadas, guardadas para devolver quando crescerem. */
   private removedTrees = new Map<string, NonNullable<LevelLayout['trees']>[number]>();
@@ -55,6 +60,8 @@ export class Effects {
   constructor(
     private scene: Scene,
     private level: LevelLayout,
+    /** Rastro, poeira, faíscas e respingo da pedra (opcional). */
+    private fx?: CombatFx,
   ) {
     this.debrisMat = new StandardMaterial('debris-mat', scene);
     this.debrisMat.diffuseColor = new Color3(0.42, 0.4, 0.38);
@@ -63,7 +70,15 @@ export class Effects {
     scene.onBeforeRenderObservable.add(() => {
       const dt = Math.min(0.05, scene.getEngine().getDeltaTime() / 1000);
       for (const r of this.rocks.values()) {
+        const before = r.y;
         stepProjectile(r, dt, THROW_GRAVITY);
+        // Para o servidor a pedra só bate no fundo; o respingo sai quando ela cruza a superfície.
+        const water = r.wet ? undefined : waterSurfaceAt(this.level, r.x, r.z);
+        if (water !== undefined && before > water && r.y <= water) {
+          r.wet = true;
+          r.releaseTrail();
+          this.fx?.impact(r.x, water, r.z);
+        }
         r.mesh.position.set(r.x, r.y, r.z);
         r.mesh.rotation.x += dt * 9;
         r.mesh.rotation.z += dt * 6;
@@ -208,41 +223,33 @@ export class Effects {
     const mesh = this.rockProto.clone(`rock${ev.id}`);
     mesh.isVisible = true;
     mesh.position.set(ev.x, ev.y, ev.z);
-    this.rocks.set(ev.id, { mesh, x: ev.x, y: ev.y, z: ev.z, vx: ev.vx, vy: ev.vy, vz: ev.vz });
+    const releaseTrail = this.fx?.attachTrail(mesh) ?? (() => {});
+    this.rocks.set(ev.id, {
+      mesh,
+      x: ev.x,
+      y: ev.y,
+      z: ev.z,
+      vx: ev.vx,
+      vy: ev.vy,
+      vz: ev.vz,
+      wet: false,
+      releaseTrail,
+    });
+    sound.sfx('throw', ev);
   }
 
-  async rockImpact(ev: ProjImpactEvent) {
+  rockImpact(ev: ProjImpactEvent) {
     const r = this.rocks.get(ev.id);
+    let dir: Vector3 | undefined;
+    const wet = r?.wet ?? false;
     if (r) {
+      dir = new Vector3(r.vx, r.vy, r.vz).normalize();
+      r.releaseTrail();
       r.mesh.dispose();
       this.rocks.delete(ev.id);
     }
-    if (!(await this.initPhysics())) return;
-    for (let i = 0; i < 6 && this.debris.length < MAX_DEBRIS; i++) {
-      const size = 0.1 + Math.random() * 0.14;
-      const piece = MeshBuilder.CreateBox('debris', { size }, this.scene);
-      piece.material = this.debrisMat;
-      piece.isPickable = false;
-      piece.position.set(ev.x, ev.y + 0.1, ev.z);
-      const body = new PhysicsBody(piece, PhysicsMotionType.DYNAMIC, false, this.scene);
-      const shape = new PhysicsShapeBox(
-        Vector3.Zero(),
-        Quaternion.Identity(),
-        new Vector3(size, size, size),
-        this.scene,
-      );
-      shape.material = { friction: 0.7, restitution: 0.35 };
-      body.shape = shape;
-      body.setMassProperties({ mass: 0.4 });
-      body.applyImpulse(
-        new Vector3((Math.random() - 0.5) * 3, 2 + Math.random() * 2.5, (Math.random() - 0.5) * 3),
-        piece.position,
-      );
-      this.debris.push(piece);
-      setTimeout(() => {
-        piece.dispose();
-        this.debris = this.debris.filter((d) => d !== piece);
-      }, 4000);
-    }
+    // Acertou alguém: clarão, lascas e som saem do corpo, pela mudança de vida (CombatFeedback); aqui só o pó da pedra.
+    if (ev.hit) this.fx?.burst('dust', ev.x, ev.y, ev.z, { count: 5, color1: '#b5aea2', color2: '#8b857b', size: 0.6 });
+    else if (!wet) this.fx?.impact(ev.x, ev.y, ev.z, 1, dir);
   }
 }

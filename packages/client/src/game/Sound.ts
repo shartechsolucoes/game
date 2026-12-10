@@ -1,5 +1,7 @@
 /**
- * Sons do jogo (Web Audio): só passos e ambiente, com gravações de campo CC0 do Freesound em public/assets/sons
+ * Sons do jogo (Web Audio): passos, ambiente e efeitos de combate. Os efeitos de combate são sintetizados aqui
+ * (ruído filtrado e tons com envelope, sem arquivo), com volume pela distância e lado (esquerda/direita) pela câmera.
+ * Passos e ambiente, com gravações de campo CC0 do Freesound em public/assets/sons
  * (origem e licença em assets-licenses.json). Cada arquivo de passos é uma caminhada inteira: ao carregar, o jogo acha
  * onde cada passo começa (pico de volume) e toca um passo sorteado de cada vez.
  * O contexto só pode começar depois de um gesto do jogador: `unlock()` no primeiro clique ou tecla.
@@ -17,6 +19,28 @@ const STEP_FILES: Record<Surface, string[]> = {
 };
 /** Volume de cada chão (as gravações têm níveis diferentes). */
 const STEP_GAIN: Record<Surface, number> = { ground: 0.9, rock: 0.7, sand: 0.9, snow: 0.8, water: 0.7 };
+
+/** Efeitos de combate sintetizados (ver `SoundSystem.sfx`). */
+export type Sfx =
+  | 'swing'
+  | 'throw'
+  | 'impact'
+  | 'impactRock'
+  | 'splash'
+  | 'hitFlesh'
+  | 'hitmarker'
+  | 'killmarker'
+  | 'hurt'
+  | 'zap'
+  | 'fireLaunch'
+  | 'explosion'
+  | 'thunder'
+  | 'nova';
+
+/** Até onde (m) um efeito de combate ainda se ouve. */
+const SFX_MAX_DIST = 70;
+/** Vozes de efeito tocando ao mesmo tempo (as que passam disso são puladas). */
+const SFX_MAX_VOICES = 24;
 
 /** Um passo recortado da gravação. */
 interface Step {
@@ -71,6 +95,10 @@ class SoundSystem {
   private lastStep = new Map<Surface, number>();
   private ambient: { wind: GainNode; filter: BiquadFilterNode } | null = null;
   private ambientKind: 'surface' | 'cave' = 'surface';
+  private noiseBuf: AudioBuffer | null = null;
+  private voices = 0;
+  /** Onde está a câmera (ouvido) e para onde olha, para volume e lado dos efeitos. */
+  private ear = { x: 0, y: 0, z: 0, yaw: 0 };
 
   /** Liga o áudio (precisa de gesto do jogador). Pode ser chamado várias vezes. */
   unlock() {
@@ -86,6 +114,10 @@ class SoundSystem {
     this.master = ctx.createGain();
     this.master.gain.value = this.volume;
     this.master.connect(ctx.destination);
+    // Um segundo de ruído branco, reaproveitado por todos os efeitos sintetizados.
+    this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     void this.load(ctx);
   }
 
@@ -128,6 +160,173 @@ class SoundSystem {
     g.gain.linearRampToValueAtTime(0, t + s.dur);
     src.connect(g).connect(this.master);
     src.start(t, s.start, s.dur);
+  }
+
+  /** Posição e direção da câmera (chamado a cada quadro). */
+  setListener(x: number, y: number, z: number, yaw: number) {
+    this.ear.x = x;
+    this.ear.y = y;
+    this.ear.z = z;
+    this.ear.yaw = yaw;
+  }
+
+  /**
+   * Toca um efeito de combate. Com `at`, o volume cai com a distância e o som vai para o lado de onde vem;
+   * sem `at`, toca no meio (marca de acerto, dano recebido).
+   */
+  sfx(kind: Sfx, at?: { x: number; y: number; z: number }, gain = 1) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noiseBuf || this.voices >= SFX_MAX_VOICES) return;
+    let vol = gain;
+    let pan = 0;
+    if (at) {
+      const dx = at.x - this.ear.x;
+      const dz = at.z - this.ear.z;
+      const d = Math.hypot(dx, at.y - this.ear.y, dz);
+      if (d > SFX_MAX_DIST) return;
+      vol *= 1 / (1 + (d * d) / 120);
+      if (d > 0.5) {
+        // Direita da câmera (mão esquerda do Babylon): (cos yaw, -sin yaw).
+        const h = Math.hypot(dx, dz) || 1;
+        pan = Math.max(-1, Math.min(1, ((dx * Math.cos(this.ear.yaw) - dz * Math.sin(this.ear.yaw)) / h) * 0.8));
+      }
+    }
+    if (vol < 0.01) return;
+    const out = ctx.createGain();
+    out.gain.value = vol;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    out.connect(panner).connect(this.master);
+    const t = ctx.currentTime;
+    const end = this.synth(kind, ctx, out, t);
+    this.voices++;
+    setTimeout(
+      () => {
+        this.voices--;
+        out.disconnect();
+        panner.disconnect();
+      },
+      (end + 0.1) * 1000,
+    );
+  }
+
+  /** Ruído filtrado com envelope; o filtro vai de `f0` a `f1` Hz. */
+  private noise(
+    ctx: AudioContext,
+    out: AudioNode,
+    t: number,
+    dur: number,
+    type: BiquadFilterType,
+    f0: number,
+    f1: number,
+    vol: number,
+    attack = 0.005,
+    q = 1,
+  ) {
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(out);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + dur + 0.02);
+  }
+
+  /** Tom com a frequência indo de `f0` a `f1` Hz. */
+  private tone(
+    ctx: AudioContext,
+    out: AudioNode,
+    t: number,
+    dur: number,
+    type: OscillatorType,
+    f0: number,
+    f1: number,
+    vol: number,
+    attack = 0.004,
+  ) {
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  /** Monta o efeito e devolve quanto tempo (s) ele dura. */
+  private synth(kind: Sfx, ctx: AudioContext, out: AudioNode, t: number): number {
+    const n = (...a: [number, BiquadFilterType, number, number, number, number?, number?]) =>
+      this.noise(ctx, out, t, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+    const r = 0.94 + Math.random() * 0.12; // variação para o mesmo som não cansar
+    switch (kind) {
+      case 'swing': // assobio do golpe no ar
+        n(0.2, 'bandpass', 500 * r, 2400 * r, 0.35, 0.05, 1.6);
+        return 0.2;
+      case 'throw':
+        n(0.24, 'bandpass', 380 * r, 1300 * r, 0.25, 0.04, 1.2);
+        return 0.24;
+      case 'impact': // terra: baque surdo e poeira
+        n(0.28, 'lowpass', 1100 * r, 180, 0.55);
+        this.tone(ctx, out, t, 0.16, 'sine', 120 * r, 45, 0.45);
+        return 0.28;
+      case 'impactRock': // pedra: estalo seco por cima do baque
+        n(0.07, 'highpass', 2600 * r, 4000, 0.4);
+        this.tone(ctx, out, t, 0.07, 'triangle', 950 * r, 320, 0.22);
+        n(0.2, 'lowpass', 900, 150, 0.4);
+        return 0.2;
+      case 'splash':
+        n(0.42, 'bandpass', 1400 * r, 450, 0.45, 0.01, 0.8);
+        n(0.32, 'highpass', 3200, 2000, 0.18, 0.02);
+        return 0.42;
+      case 'hitFlesh': // golpe que pega: soco grave
+        n(0.13, 'lowpass', 1600 * r, 280, 0.6);
+        this.tone(ctx, out, t, 0.14, 'sine', 170 * r, 60, 0.6);
+        return 0.14;
+      case 'hitmarker':
+        this.tone(ctx, out, t, 0.05, 'triangle', 2100, 1900, 0.16);
+        this.tone(ctx, out, t, 0.035, 'square', 3200, 3000, 0.04);
+        return 0.06;
+      case 'killmarker':
+        this.tone(ctx, out, t, 0.05, 'triangle', 2100, 1900, 0.18);
+        this.tone(ctx, out, t + 0.07, 0.05, 'triangle', 2600, 2400, 0.18);
+        this.tone(ctx, out, t + 0.07, 0.3, 'sine', 880, 440, 0.14);
+        return 0.4;
+      case 'hurt':
+        n(0.22, 'lowpass', 700, 150, 0.5);
+        this.tone(ctx, out, t, 0.2, 'sine', 95, 45, 0.5);
+        return 0.22;
+      case 'zap': // Faísca Arcana
+        this.tone(ctx, out, t, 0.16, 'sawtooth', 1500 * r, 280, 0.1);
+        n(0.1, 'highpass', 3000, 5000, 0.18);
+        return 0.16;
+      case 'fireLaunch': // Bola de Fogo saindo: rugido que sobe
+        n(0.55, 'lowpass', 280 * r, 1600, 0.4, 0.12, 2);
+        return 0.55;
+      case 'explosion':
+        n(1.1, 'lowpass', 2000 * r, 110, 0.9, 0.005);
+        this.tone(ctx, out, t, 0.7, 'sine', 75 * r, 28, 0.8);
+        return 1.1;
+      case 'thunder':
+        n(0.09, 'highpass', 2500, 5000, 0.6);
+        n(1.5, 'lowpass', 700 * r, 70, 0.75, 0.02);
+        return 1.5;
+      case 'nova':
+        this.tone(ctx, out, t, 0.38, 'sine', 220 * r, 660 * r, 0.2, 0.02);
+        n(0.45, 'bandpass', 700, 3200, 0.25, 0.03, 1.5);
+        return 0.45;
+    }
   }
 
   private async load(ctx: AudioContext) {

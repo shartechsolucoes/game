@@ -35,6 +35,8 @@ interface Remote {
 /** Desenha os outros jogadores, interpolando ~100 ms no passado para o movimento ficar suave. */
 export class RemotePlayers {
   private remotes = new Map<string, Remote>();
+  /** Outro jogador deu um golpe (pés, yaw e pitch): o arco do golpe é desenhado por fora. */
+  onSwing?: (x: number, y: number, z: number, yaw: number, pitch: number) => void;
 
   constructor(
     private scene: Scene,
@@ -73,7 +75,7 @@ export class RemotePlayers {
       }
       r.body.setEnabled(p.alive);
       if (!p.alive) return; // jogador morto: mantém a última posição visível, sem atualizar
-      r.actions.check(p, r.character);
+      r.actions.check(p, r.character, () => this.onSwing?.(p.x, p.y, p.z, p.yaw, p.pitch));
       r.character?.setAirborne(!p.grounded && p.vy > 0);
       r.character?.setCrouching(p.crouching);
       const last = r.snapshots.at(-1);
@@ -97,6 +99,11 @@ export class RemotePlayers {
   /** Posições dos outros jogadores vivos (para a grama se curvar). */
   positions() {
     return [...this.remotes.values()].filter((r) => r.body.isEnabled()).map((r) => r.body.position);
+  }
+
+  /** Centros do corpo dos outros jogadores vivos que não são da sua equipe (para a mira saber se há inimigo nela). */
+  enemies() {
+    return [...this.remotes.values()].filter((r) => r.body.isEnabled() && !r.ally).map((r) => r.body.position);
   }
 
   /** Os outros jogadores vivos com a classe (o tamanho da pegada depende do modelo). */

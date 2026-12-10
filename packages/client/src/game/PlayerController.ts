@@ -272,6 +272,16 @@ export class PlayerController {
     return { yaw: this.yaw, pitch: this.pitch };
   }
 
+  /** Câmera em terceira pessoa (atrás do boneco) ou primeira. */
+  isThirdPerson(): boolean {
+    return this.thirdPerson;
+  }
+
+  /** No chão ou no ar, e agachado (para a mira abrir e fechar). */
+  getMotion(): { grounded: boolean; crouching: boolean } {
+    return { grounded: this.state.grounded, crouching: !!this.state.crouching };
+  }
+
   /** Posição prevista atual, para checagens de proximidade no cliente (ex.: NPC do mercador). */
   getPosition(): { x: number; y: number; z: number } {
     return { x: this.state.x, y: this.state.y, z: this.state.z };

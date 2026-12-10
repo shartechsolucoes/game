@@ -9,6 +9,9 @@ import {
   type WaterSyncMemory,
 } from '@ambar/shared';
 import { refreshLayer1Relief } from '../relief.ts';
+
+/** Acima disto não há chão de verdade: é o topo das faixas de rocha "sem fim" (teto da Subterra, paredes). */
+const MAX_STAND_Y = 1e3;
 import { Room, type Client } from '@colyseus/core';
 import {
   AXE_WEAPON,
@@ -92,6 +95,8 @@ import {
   SPELLS,
   type SpellDef,
   type SpellFxEvent,
+  type HitEvent,
+  type HurtEvent,
   resolveCollisions,
   withinMeleeArc,
   type JoinOptions,
@@ -331,11 +336,23 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (!player || !isAdmin(player.name)) return;
     const target = parseTeleport(raw);
     if (!target) return;
+    // Chão mais alto com vão para o corpo: sobre o que o editor construiu (groundHeight ali é o relevo sem as
+    // pinceladas). O teto da Subterra é uma faixa de rocha "sem fim" (até 10 km): o topo dela não é chão.
+    const spans = solidSpans(this.level, target.x, target.z);
+    let floor = spans.length ? NaN : groundHeight(this.level, target.x, target.z);
+    for (let n = spans.length - 1; n >= 0; n--) {
+      if (spans[n].hi >= MAX_STAND_Y) continue;
+      const above = n + 1 < spans.length ? spans[n + 1].lo : Infinity;
+      if (above - spans[n].hi >= PLAYER_HEIGHT) {
+        floor = spans[n].hi;
+        break;
+      }
+    }
+    // Coluna toda de rocha (parede da caverna): não há onde pôr o boneco.
+    if (!Number.isFinite(floor)) return;
     player.x = target.x;
     player.z = target.z;
-    // Topo da rocha mais alta: sobre o que o editor construiu (groundHeight ali é o relevo sem as pinceladas).
-    const spans = solidSpans(this.level, target.x, target.z);
-    player.y = spans.length ? spans[spans.length - 1].hi : groundHeight(this.level, target.x, target.z);
+    player.y = floor;
     player.vy = 0;
     player.grounded = true;
   }
@@ -393,6 +410,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       saved &&
       saved.layerId === this.state.layerId &&
       Math.hypot(saved.x, saved.z) <= this.level.radius &&
+      // Em cima do teto "sem fim" da Subterra (teletransporte antigo punha lá): volta ao nascimento.
+      saved.y < MAX_STAND_Y &&
       !isBlockedGround(this.level, saved.x, saved.z, saved.y) &&
       // Parou debaixo d'água funda (ex.: caiu num corte no fundo do lago): volta ao nascimento em vez de ficar preso.
       !(saved.y < (waterSurfaceAt(this.level, saved.x, saved.z) ?? -Infinity) - SEA_WADE_DEPTH)
@@ -406,7 +425,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       if (bodyInRock(this.level, player.x, player.y, player.z)) {
         const top = walkFloor(this.level, player.x, player.z, 1e4);
         // Coluna toda de rocha (parede da Subterra) dá topo "sem fim": não vale.
-        if (Number.isFinite(top) && top < 1e3 && !bodyInRock(this.level, player.x, top, player.z)) {
+        if (Number.isFinite(top) && top < MAX_STAND_Y && !bodyInRock(this.level, player.x, top, player.z)) {
           player.y = top;
         } else {
           player.x = spawnX;
@@ -832,6 +851,10 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     return !!a && !!b && a.partyId !== '' && a.partyId === b.partyId;
   }
 
+  private clientOf(sessionId: string): Client | undefined {
+    return this.clients.find((c) => c.sessionId === sessionId);
+  }
+
   private clientByName(name: string): Client | undefined {
     const id = [...this.state.players.entries()].find(([, p]) => p.name.toLowerCase() === name.toLowerCase())?.[0];
     return this.clients.find((c) => c.sessionId === id);
@@ -1102,7 +1125,19 @@ export class LayerRoom extends Room<{ state: LayerState }> {
   }
 
   private hurtCreature(creatureId: string, amount: number, attackerId: string) {
+    const c = this.state.creatures.get(creatureId);
+    const wasAlive = !!c?.alive;
     const killed = this.creatures?.hurt(creatureId, amount, attackerId, Date.now()) ?? false;
+    if (c && wasAlive && this.state.players.has(attackerId)) {
+      this.sendHit(attackerId, {
+        x: c.x,
+        y: c.y + (CREATURE_HEIGHT * c.scale) / 2,
+        z: c.z,
+        amount: Math.round(amount),
+        kill: killed,
+        creature: true,
+      });
+    }
     // Quem deu o golpe final ganha a XP e o progresso de caça.
     if (killed && this.state.players.has(attackerId)) {
       this.questProgress(attackerId, 'creatureKills');
@@ -1259,7 +1294,21 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     if (this.isAlly(attackerId, targetId)) return; // sem fogo amigo
 
     const now = Date.now();
+    const dealt = Math.min(target.hp, Math.round(amount));
     target.hp = Math.max(0, target.hp - Math.round(amount));
+    // Avisos visuais: marca de acerto para quem atacou e direção do ataque para quem levou.
+    const source = attackerId !== targetId ? this.state.players.get(attackerId) : undefined;
+    if (source && dealt > 0) {
+      this.sendHit(attackerId, {
+        x: target.x,
+        y: target.y + bodyHeight(target) / 2,
+        z: target.z,
+        amount: dealt,
+        kill: target.hp <= 0,
+        creature: false,
+      });
+      this.clientOf(targetId)?.send(MSG.Hurt, { x: source.x, z: source.z, amount: dealt } satisfies HurtEvent);
+    }
     if (target.hp <= 0) {
       target.alive = false;
       target.respawnAt = now + RESPAWN_MS;
@@ -1276,6 +1325,11 @@ export class LayerRoom extends Room<{ state: LayerState }> {
         victimName: target.name,
       } satisfies KillEvent);
     }
+  }
+
+  /** Confirma o acerto para quem atacou (só aviso visual: o dano já foi aplicado). */
+  private sendHit(attackerId: string, ev: HitEvent) {
+    this.clientOf(attackerId)?.send(MSG.Hit, ev);
   }
 
   /** Distância do jogador até o mercador mais próximo, ou Infinity se não houver nenhum na camada. */

@@ -2,6 +2,13 @@
 
 Consulte aqui antes de investigar um bug: muitos voltam. Formato: data, sintoma, causa, solução, onde. Novo bug resolvido entra no topo.
 
+## 2026-12-08 — Tela toda preta na Subterra (boneco a 10 km de altura)
+
+- **Sintoma:** na Subterra só aparecem o boneco e o HUD, o resto é preto; ao entrar de novo continua igual.
+- **Causa:** o teletransporte de administrador (`handleTeleport` em LayerRoom.ts) punha o boneco no topo da faixa de rocha mais alta de `solidSpans`. Na Subterra essa faixa é o teto, que vai até `SPAN_END` (1e4): o boneco ficava em y = 10000, de pé sobre o teto. A posição salva era aceita na volta (não está dentro da rocha, está em cima dela).
+- **Solução:** o teletransporte escolhe a faixa mais alta abaixo de `MAX_STAND_Y` (1000 m) com vão de `PLAYER_HEIGHT` acima, e recusa o alvo se a coluna é toda rocha. Posição salva com y ≥ `MAX_STAND_Y` não vale (nasce na chegada).
+- **Atenção:** qualquer conta de "topo da rocha" (`spans[spans.length - 1].hi`) dá 10000 onde há teto. Fora da Camada 1 use o chão com vão livre.
+
 ## 2026-12-07 — Linhas em polígonos no chão do campo e colunas listradas na montanha
 
 - **Sintoma:** linhas escuras em polígonos (~3 m) no chão gramado; montanha com listras verticais finas.

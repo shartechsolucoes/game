@@ -21,6 +21,7 @@ import { createGame } from './game/Engine.ts';
 import { Editor, type EditorTool } from './game/Editor.ts';
 import { Effects } from './game/Effects.ts';
 import { SpellEffects } from './game/Spells.ts';
+import { CombatFeedback } from './game/CombatFeedback.ts';
 import { Toolbar } from './ui/Toolbar.ts';
 import { InventoryPanel, type InventoryTab } from './ui/InventoryPanel.ts';
 import { buildLevel1, drawnFloorAt } from './game/Level1.ts';
@@ -334,8 +335,21 @@ const inventoryPanel = new InventoryPanel(closeInventory, (open) => {
   // Aba Mapa: o canvas do mapa do mundo vai para dentro do inventário; o HUD só desenha com o mapa "aberto".
   if (open !== hud.worldMapOpen) hud.toggleWorldMap();
 });
-const effects = new Effects(scene, level);
-const spellFx = new SpellEffects(scene);
+// Retorno do combate: arcos, impactos, lascas, mira, marca de acerto e sons (só visual).
+const combat = new CombatFeedback(
+  scene,
+  camera,
+  level,
+  { enemies: () => remotes.enemies(), creatures: () => creatures.positions() },
+  {
+    cave: initialLayerId === SUBTERRA_LAYER,
+    splash: waterEffects ? (x, z, power) => waterEffects.splashAt(x, z, power) : undefined,
+  },
+);
+remotes.onSwing = (x, y, z, yaw, pitch) => combat.remoteSwing(x, y, z, yaw, pitch);
+const effects = new Effects(scene, level, combat.fx);
+const spellFx = new SpellEffects(scene, combat.fx);
+if (import.meta.env.DEV) (window as unknown as { __combat: CombatFeedback }).__combat = combat;
 if (import.meta.env.DEV) (window as unknown as { __effects: Effects }).__effects = effects;
 const editor = new Editor(scene, initialLayerId, level, (t) => editorPanel.setStatus(t));
 editorPanel.onTrailRoad = (opts) => editor.setTrailRoad(opts);
@@ -363,6 +377,7 @@ function castSpell(spell: SpellDef) {
   const aim = player.getAim();
   net.sendSpell(spell.slot, aim.yaw, aim.pitch);
   player.playAction(spell.anim);
+  combat.localSpell(spell);
 }
 let accumulator = 0;
 let ambientCave: boolean | null = null;
@@ -425,6 +440,14 @@ engine.runRenderLoop(() => {
       footprints.update(dt);
     }
     biomeParticles?.update(dt, pos.x, pos.y, pos.z);
+    combat.update(
+      dt,
+      pos,
+      player.getMotion(),
+      player.getAim(),
+      toolbar.current,
+      selfAlive && player.locked && !editor?.active,
+    );
     if (merchantChamber) {
       nearMerchant = Math.hypot(pos.x - merchantChamber.x, pos.z - merchantChamber.z) <= MERCHANT_INTERACT_RADIUS;
     }
@@ -469,6 +492,7 @@ canvas.addEventListener('mousedown', (e) => {
     const aim = player.getAim();
     net.sendThrow(aim.yaw, aim.pitch);
     player.playAction('throw');
+    combat.localThrow();
     return;
   }
   if (e.button !== 0 || !player.locked) return;
@@ -478,8 +502,10 @@ canvas.addEventListener('mousedown', (e) => {
   // O clique esquerdo usa a ferramenta escolhida na barra.
   if (toolbar.current === 'rock') {
     net.sendThrow(aim.yaw, aim.pitch);
+    combat.localThrow();
   } else if (toolbar.current === 'axe') {
     net.sendAttack(aim.yaw, aim.pitch, 'axe');
+    combat.localSwing(player.getPosition(), aim.yaw, aim.pitch, !player.isThirdPerson());
   } else if (toolbar.current === 'pick' && !pickHintShown) {
     pickHintShown = true;
     hud.addKill('Picareta: ainda não há minérios no mapa para quebrar.');
@@ -755,6 +781,7 @@ async function enterLayer(
     }
     remotes.onState(state, net.sessionId);
     creatures.onState(state);
+    combat.onState(state, net.sessionId);
     pickups.onState(state);
     hud.setPlayers(state.players.size);
 
@@ -788,6 +815,8 @@ async function enterLayer(
       evt.killerId === evt.victimId ? `${evt.victimName} caiu` : `${evt.killerName} derrotou ${evt.victimName}`;
     hud.addKill(text);
   });
+  net.onHit((e) => combat.onHit(e));
+  net.onHurt((e) => combat.onHurt(e, selfState?.maxHp ?? 0));
   net.onView((e) => player.setThirdPerson(e.view === 'third'));
   player.onViewChange = (third) => net.sendView(third);
   net.onPartyInvited((e) => {
@@ -812,7 +841,7 @@ async function enterLayer(
     effects.spawnRock(e);
   });
   net.onProjImpact((e) => {
-    void effects.rockImpact(e);
+    effects.rockImpact(e);
   });
   net.onTreeHit((e) => {
     effects.treeHit(e.x, e.z);

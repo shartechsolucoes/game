@@ -144,6 +144,12 @@ export class WaterEffects {
     r.mesh.setEnabled(true);
   }
 
+  /** Respingo onde algo caiu na água (pedra, magia). `power` de 0 a 1. Não faz nada fora da água. */
+  splashAt(x: number, z: number, power: number) {
+    const surface = waterSurfaceAt(this.level, x, z);
+    if (surface !== undefined) this.splash(x, surface, z, power);
+  }
+
   private splash(x: number, y: number, z: number, power: number) {
     this.addRing(x, y, z, RING_SIZE * (1 + power));
     this.addRing(x, y, z, RING_SIZE * 0.6);
