@@ -2,6 +2,18 @@
 
 Consulte aqui antes de investigar um bug: muitos voltam. Formato: data, sintoma, causa, solução, onde. Novo bug resolvido entra no topo.
 
+## 2026-12-09 — Animação de ataque ruim: corpo tomba, braços parados, mão vazia
+
+- **Sintoma:** ao atacar, a Vanguarda só se inclinava para a frente; o Rastreador fazia pose de arco sem arco; ninguém segurava arma; o dano e o arco saíam antes do gesto; o arremesso dos outros jogadores não aparecia.
+- **Causa:** o GLB da Vanguarda não tem clipe de ataque, e o jogo caía num tombo de 0,38 s do corpo inteiro; nos outros o clipe não era de golpe de machado; tudo saía no clique.
+- **Solução:** golpes por poses-chave em código (`AttackPoses.ts`, `PoseRig.ts`), ferramenta na mão (`HeldTools.ts`) e pedido, som e efeitos no instante do impacto (`onHit`). Ver "Golpes do personagem" no `CLAUDE.md`.
+
+## 2026-12-09 — Rastreador anda e corre deitado no chão, e aparece ~0,5 m atrás
+
+- **Sintoma:** o arqueiro desliza deitado quando anda ou corre; parado, fica atrás do ponto onde o jogador está.
+- **Causa:** (1) os clipes Walking e Running vieram com outra armadura (giro e escala diferentes da dele). (2) O centro do modelo era medido pela caixa da malha sem contar o esqueleto.
+- **Solução:** `corrigirArmadura` em `scripts/juntar-animacoes.mjs` (o `arqueiro.glb` já foi refeito); `CharacterModel.ts` mede o centro pela caixa local quando há esqueleto.
+
 ## 2026-12-09 — Bola de Fogo atravessa o inimigo, não causa dano, e os tiros não vão onde a mira aponta
 
 - **Sintoma:** o R passa por dentro do monstro sem dano; magias e pedra erram o peito e a cabeça de monstro grande; em terceira pessoa o tiro sai deslocado da cruz.
