@@ -42,6 +42,7 @@ Antes de dar uma tarefa por concluída: `npm run build`, `npm run lint` e `npm r
 | Produção     | PM2 (`ecosystem.config.cjs`) + Nginx no aaPanel                                                    |
 
 ## Decisões e armadilhas
+- **Build de produção do cliente:** o `.env` local tem `VITE_SERVER_URL` vazio, e o build sai apontando para o endereço de desenvolvimento. Para publicar, compile com `VITE_SERVER_URL=https://api.oriark.com.br npm run build -w @ambar/client` e confira que o bundle contém `api.oriark.com.br`. Ver `BUGS.md` (2026-12-11).
 
 - **Física compartilhada, sem Havok.** `shared/movement.ts` roda igual no servidor (verdade) e no cliente (previsão). Por isso a reconciliação bate. Não use física do Babylon para o jogador; Havok pode entrar depois só para objetos soltos e efeitos.
 - **Layout determinístico.** `shared/level.ts` gera pedras e colunas por semente: o cliente desenha e o servidor colide nas mesmas posições. Mudou o layout? Mude no `shared`.

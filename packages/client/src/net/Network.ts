@@ -23,6 +23,8 @@ import {
   type ShopState,
   type RaidEvent,
   type WorldDefenseOp,
+  type SkillsState,
+  type SpellId,
   type WorldGuestInput,
   type SpellFxEvent,
   type WalletState,
@@ -285,6 +287,14 @@ export class Network {
 
   onQuest(cb: (q: QuestState) => void) {
     this.room?.onMessage(MSG.Quest, cb);
+  }
+
+  onSkills(cb: (s: SkillsState) => void) {
+    this.room?.onMessage(MSG.Skills, cb);
+  }
+
+  sendSkillUpgrade(spell: SpellId) {
+    this.room?.send(MSG.SkillUpgrade, { spell });
   }
 
   onXp(cb: (x: XpState) => void) {

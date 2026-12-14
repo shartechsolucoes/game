@@ -18,6 +18,8 @@ export interface WeaponDef {
 
 /** Machado: golpe corpo a corpo igual para todas as classes; é a única ferramenta que derruba árvores. */
 export const AXE_WEAPON: WeaponDef = { kind: 'melee', range: 2.6, damage: 120, cooldownMs: 0, arcDeg: 90 };
+/** Arco de pedra (comprado no mercador pelo Rastreador): substitui o arco padrão enquanto o jogador o tiver. */
+export const BOW_WEAPON: WeaponDef = { kind: 'hitscan', range: 55, damage: 120, cooldownMs: 0, arcDeg: 0 };
 
 export interface ClassDef {
   id: PlayerClass;

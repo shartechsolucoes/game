@@ -81,18 +81,18 @@ nameInput.addEventListener('input', () => {
 });
 
 // Prévia 3D do personagem na tela inicial: renderiza o modelo da Vanguarda (matreus) e troca o desenho SVG pela imagem.
-previewModel('/assets/personagens/matreus.glb', 1.8, 0)
+// Enquanto carrega, a Vanguarda não mostra o desenho antigo: a miniatura entra quando pronta.
+document.querySelector('.emb-tile[data-class="vanguard"] .emb-art')?.remove();
+previewModel('/assets/personagens/matreus.glb', 1.8, Math.PI / 2)
   .then((url) => {
-    const svg = document.querySelector<SVGSVGElement>('.emb-art');
-    if (!svg) return;
     const img = document.createElement('img');
     img.className = 'emb-art';
     img.alt = 'Vanguarda';
     img.src = url;
-    svg.replaceWith(img);
+    document.querySelector('.emb-tile[data-class="vanguard"]')?.append(img);
   })
   .catch((err) => console.warn('Prévia do personagem não gerada', err));
-previewModel('/assets/personagens/arqueiro.glb', 1.8, 0)
+previewModel('/assets/personagens/arqueiro.glb', 1.8, Math.PI / 2)
   .then((url) => {
     const img = document.createElement('img');
     img.className = 'emb-art';
@@ -376,6 +376,11 @@ const spellFx = new SpellEffects(scene, combat.fx);
 if (import.meta.env.DEV) (window as unknown as { __combat: CombatFeedback }).__combat = combat;
 if (import.meta.env.DEV) (window as unknown as { __effects: Effects }).__effects = effects;
 const editor = new Editor(scene, initialLayerId, level, (t) => editorPanel.setStatus(t));
+// Defesas: o que o jogador comprou no mercador menos o que já está colocado (sem compra conhecida, não bloqueia).
+let defenseOwned: { guarda: number; torre: number } | null = null;
+editorPanel.setDefenseStock((kind) =>
+  defenseOwned ? { owned: defenseOwned[kind], placed: editor.placedCount(kind) } : null,
+);
 editorPanel.onTrailRoad = (opts) => editor.setTrailRoad(opts);
 // Só em dev: acesso ao editor pelo console, para medir e depurar.
 if (import.meta.env.DEV) (window as unknown as { __editor?: Editor }).__editor = editor;
@@ -940,6 +945,8 @@ async function enterLayer(
     hud.setQuest(q);
     inventoryPanel.setQuest(q);
   });
+  net.onSkills((s) => inventoryPanel.setSkills(s));
+  inventoryPanel.onSkillUpgrade = (spell) => net.sendSkillUpgrade(spell);
   net.onXp((x) => {
     hud.setXp(x);
     inventoryPanel.setXp(x);
@@ -968,6 +975,8 @@ async function enterLayer(
   });
   net.onWallet((w) => hud.setPepitas(w.pepitas));
   net.onShopState((state) => {
+    defenseOwned = state.defense ? { guarda: state.defense.guarda, torre: state.defense.torre } : null;
+    editorPanel.refreshDefenses();
     if (!shopOpen) document.exitPointerLock();
     shopOpen = true;
     hud.setPepitas(state.pepitas);

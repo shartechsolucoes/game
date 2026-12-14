@@ -2,10 +2,15 @@
 // Enquanto não existem contas (Marco 2), a chave do jogador é o próprio nome.
 // Se o banco não estiver acessível, o mercador fica desativado mas o resto do jogo continua.
 
-import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import {
   ITEMS,
+  SKILL_IDS,
+  SKILL_MAX_LEVEL,
   STARTING_PEPITAS,
+  emptySkillLevels,
+  type SkillLevels,
+  type SpellId,
   SUBTERRA_LAYER,
   SUBTERRA_ORIGIN,
   WORLD_LAYER_BASE,
@@ -21,6 +26,7 @@ import {
 
 /** Preços do mercador; nome e descrição vêm do catálogo de itens (`ITEMS` no shared). */
 const PRICES: Partial<Record<ItemKey, { buyPrice: number; sellPrice: number }>> = {
+  arco_pedra: { buyPrice: 350, sellPrice: 0 },
   wood: { buyPrice: 20, sellPrice: 8 },
   amber_shard: { buyPrice: 40, sellPrice: 22 },
   energy_tonic: { buyPrice: 25, sellPrice: 12 },
@@ -121,6 +127,17 @@ export async function initDatabase(): Promise<void> {
         player_name VARCHAR(32) PRIMARY KEY,
         data TEXT NOT NULL,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Habilidades: nível de cada magia (pontos e regras em shared/skills.ts).
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_skills (
+        player_name VARCHAR(32) PRIMARY KEY,
+        spark TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        fireball TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        lightning TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        nova TINYINT UNSIGNED NOT NULL DEFAULT 0
       )
     `);
 
@@ -692,6 +709,32 @@ export async function getXp(playerName: string): Promise<number> {
     playerName,
   ]);
   return (rows[0]?.xp as number | undefined) ?? 0;
+}
+
+/** Níveis das habilidades do jogador (todos 0 se nunca subiu nenhuma ou sem banco). */
+export async function getSkillLevels(playerName: string): Promise<SkillLevels> {
+  const levels = emptySkillLevels();
+  if (!pool) return levels;
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT spark, fireball, lightning, nova FROM player_skills WHERE player_name = ?',
+    [playerName],
+  );
+  const row = rows[0];
+  if (row) for (const id of SKILL_IDS) levels[id] = Number(row[id] ?? 0);
+  return levels;
+}
+
+/** Sobe uma habilidade um nível, se houver ponto livre (`maxSpent` = nível do jogador − 1) e ela não estiver no máximo. */
+export async function upgradeSkill(playerName: string, spell: SpellId, maxSpent: number): Promise<boolean> {
+  if (!pool) return false;
+  await pool.query('INSERT IGNORE INTO player_skills (player_name) VALUES (?)', [playerName]);
+  // `spell` vem de SKILL_IDS (lista fechada, ver parseSkillUpgrade), então não há injeção no nome da coluna.
+  const [res] = await pool.query<ResultSetHeader>(
+    `UPDATE player_skills SET ${spell} = ${spell} + 1
+     WHERE player_name = ? AND ${spell} < ? AND (spark + fireball + lightning + nova) < ?`,
+    [playerName, SKILL_MAX_LEVEL, maxSpent],
+  );
+  return res.affectedRows > 0;
 }
 
 /** Soma XP e devolve o novo total. */

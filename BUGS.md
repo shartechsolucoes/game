@@ -2,6 +2,14 @@
 
 Consulte aqui antes de investigar um bug: muitos voltam. Formato: data, sintoma, causa, solução, onde. Novo bug resolvido entra no topo.
 
+## 2026-12-11 — Site publicado mostra "Não foi possível conectar ao servidor"
+
+- **Sintoma:** o jogo publicado em www.oriark.com.br não entra; o erro aparece na tela de entrada.
+- **Causa:** o build de produção saiu com o endereço errado. `VITE_SERVER_URL` estava vazio no `.env`, então o cliente ficou com o padrão de desenvolvimento e não apontava para o servidor público.
+- **Solução:** recompilar só o cliente com `VITE_SERVER_URL=https://api.oriark.com.br` e enviar a pasta `client/` para o servidor. Conferir antes de enviar que o bundle contém `api.oriark.com.br`.
+- **Atenção:** `ws://127.0.0.1:2567` aparece no bundle mesmo assim: é padrão interno do SDK (`@colyseus/sdk`), não o endereço usado. Confira o `api.oriark.com.br`, não o 127.0.0.1.
+- **Teste:** `curl https://api.oriark.com.br/health` deve responder 200; entrar no site publicado.
+
 ## 2026-12-09 — Animação de ataque ruim: corpo tomba, braços parados, mão vazia
 
 - **Sintoma:** ao atacar, a Vanguarda só se inclinava para a frente; o Rastreador fazia pose de arco sem arco; ninguém segurava arma; o dano e o arco saíam antes do gesto; o arremesso dos outros jogadores não aparecia.

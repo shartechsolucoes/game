@@ -11,6 +11,11 @@ import {
   type XpState,
   inventorySlots,
   itemDef,
+  SKILL_DAMAGE_PER_LEVEL,
+  SKILL_MAX_LEVEL,
+  SPELLS,
+  type SkillsState,
+  type SpellId,
 } from '@ambar/shared';
 import { CharacterViewer } from './CharacterViewer.ts';
 import { lineIcon } from './lineIcons.ts';
@@ -26,7 +31,7 @@ export interface InventoryPlayer {
   maxEnergy: number;
 }
 
-export type InventoryTab = 'inventory' | 'map' | 'quests';
+export type InventoryTab = 'inventory' | 'map' | 'quests' | 'skills';
 type Tab = InventoryTab;
 type Filter = ItemCategory | 'all';
 
@@ -34,6 +39,7 @@ const TABS: { id: Tab; name: string }[] = [
   { id: 'inventory', name: 'Inventário' },
   { id: 'map', name: 'Mapa' },
   { id: 'quests', name: 'Missões' },
+  { id: 'skills', name: 'Habilidades' },
 ];
 
 /** Colunas da grade (o CSS usa o mesmo número). */
@@ -69,6 +75,9 @@ export class InventoryPanel {
   private body = el('div', 'inv-body');
   /** Aba Missões: a sequência inteira, com a ativa aberta (objetivos e recompensa). */
   private questPane = el('div', 'inv-quests');
+  private skillPane = el('div', 'inv-skills');
+  /** Pedido de subir uma habilidade (o servidor confere os pontos). */
+  onSkillUpgrade: ((spell: SpellId) => void) | null = null;
   private mapPane = el('div', 'inv-map');
   private mapFrame = el('div', 'inv-map-frame');
   /** Lugar de origem do mapa do mundo (#worldmap), para devolvê-lo ao sair da aba. */
@@ -165,6 +174,29 @@ export class InventoryPanel {
     this.questPane.replaceChildren(list);
   }
 
+  /** Aba Habilidades: pontos livres e o botão de subir cada magia. */
+  setSkills(s: SkillsState) {
+    const head = el('div', 'inv-skills-head', `Pontos disponíveis: ${s.points}`);
+    const list = el('ul', 'inv-skill-list');
+    for (const spell of SPELLS) {
+      const lvl = s.levels[spell.id];
+      const full = lvl >= SKILL_MAX_LEVEL;
+      const row = el('li', 'inv-skill');
+      const info = el('div', 'inv-skill-info');
+      info.append(
+        el('span', 'inv-skill-name', spell.name),
+        el('span', 'inv-skill-level', `Nível ${lvl}/${SKILL_MAX_LEVEL} · +${Math.round(lvl * SKILL_DAMAGE_PER_LEVEL * 100)}% de dano`),
+      );
+      const btn = el('button', 'inv-skill-up', full ? 'Máximo' : 'Upar') as HTMLButtonElement;
+      btn.type = 'button';
+      btn.disabled = full || s.points <= 0;
+      btn.addEventListener('click', () => this.onSkillUpgrade?.(spell.id));
+      row.append(info, btn);
+      list.append(row);
+    }
+    this.skillPane.replaceChildren(head, list);
+  }
+
   render(state: InventoryState) {
     this.state = state;
     this.renderGrid();
@@ -179,6 +211,7 @@ export class InventoryPanel {
     this.body.hidden = tab !== 'inventory';
     this.mapPane.hidden = tab !== 'map';
     this.questPane.hidden = tab !== 'quests';
+    this.skillPane.hidden = tab !== 'skills';
     if (tab === 'inventory' && this.player) this.viewer.show(this.player.playerClass);
     else this.viewer.hide();
     if (tab === 'map' && !wasMap) {
@@ -272,6 +305,8 @@ export class InventoryPanel {
     this.mapPane.hidden = true;
     this.questPane.hidden = true;
     this.questPane.append(el('div', 'inv-quests-empty', 'Entrando no jogo…'));
+    this.skillPane.hidden = true;
+    this.skillPane.append(el('div', 'inv-skills-empty', 'Entrando no jogo…'));
 
     const footer = el('footer', 'inv-footer');
     const hint = (key: string, label: string) => {
@@ -283,7 +318,7 @@ export class InventoryPanel {
     hint('M', 'Mapa');
     hint('Arrastar', 'Girar personagem');
 
-    win.append(header, this.body, this.mapPane, this.questPane, footer);
+    win.append(header, this.body, this.mapPane, this.questPane, this.skillPane, footer);
     this.root.replaceChildren(win);
     // Clique fora da janela fecha.
     this.root.addEventListener('click', (e) => {

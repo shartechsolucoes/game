@@ -1874,6 +1874,11 @@ export class Editor {
   }
 
   /** Remove do cenário o objeto que o nível desenhou para este item (ao vivo, sem recarregar). */
+  /** Quantas criaturas do tipo (guarda ou torre) já estão colocadas neste mapa. */
+  placedCount(kind: string): number {
+    return this.items.filter((i) => i.tool === 'creature' && i.kind === kind).length;
+  }
+
   private removeSceneItem(tool: EditorTool, x: number, z: number, y?: number, kind?: string) {
     const tagged = [...this.scene.meshes, ...this.scene.transformNodes].filter((n) => {
       const m = n.metadata as { item?: string; x?: number; z?: number; y?: number; kind?: string } | null;

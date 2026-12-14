@@ -65,6 +65,10 @@ export const MSG = {
   Quest: 'quest',
   /** Servidor → cliente: experiência e nível do jogador (ao entrar e a cada ganho). */
   Xp: 'xp',
+  /** Servidor → cliente: pontos e níveis das habilidades (só para o dono). */
+  Skills: 'skills',
+  /** Cliente → servidor: subir uma habilidade (ver shared/skills.ts). */
+  SkillUpgrade: 'skill:upgrade',
   /** Cliente → servidor: pede o inventário. */
   InventoryGet: 'inventory:get',
   /** Servidor → cliente: itens do jogador. */

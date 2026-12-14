@@ -1538,6 +1538,21 @@ body {
     border-color 0.12s,
     box-shadow 0.12s;
 }
+.inv-skills { padding: 14px 18px; overflow: auto; }
+.inv-skills-head { font-weight: 700; margin-bottom: 10px; color: #f5c062; }
+.inv-skill-list { list-style: none; margin: 0; padding: 0; }
+.inv-skill { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(205, 205, 220, 0.12); }
+.inv-skill-info { display: flex; flex-direction: column; }
+.inv-skill-name { font-weight: 600; }
+.inv-skill-level { font-size: 13px; color: #a8aab8; }
+.inv-skill-up { padding: 6px 16px; border-radius: 8px; border: 1px solid rgba(205, 205, 220, 0.26); background: rgba(11, 12, 18, 0.84); color: #f3f3f6; cursor: pointer; }
+.inv-skill-up:disabled { opacity: 0.45; cursor: not-allowed; }
+.inv-skills-empty { color: #a8aab8; }
+.radial-item.depleted {
+  filter: grayscale(1) brightness(0.55);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .radial-item svg,
 .radial-item img {
   width: 50px;

@@ -7,6 +7,7 @@ import {
   MESHY_CATALOG,
   MESHY_CREATURE_MENU,
   DEFENSE_KINDS,
+  DEFENSES,
   type DefenseKind,
   PROPS,
   TRAIL_ROAD_SLOPE,
@@ -531,6 +532,11 @@ export class EditorPanel {
       });
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        const stock = this.defenseLeft(item);
+        if (stock && stock.placed >= stock.owned) {
+          this.setStatus(this.depletedMessage(item.kind as DefenseKind, stock));
+          return;
+        }
         onSelect({ tool: item.tool, kind: item.kind });
       });
       ring.append(btn);
@@ -586,6 +592,8 @@ export class EditorPanel {
     const visible = ITEMS.filter((it) => it.category === category && this.available(it));
     for (const item of ITEMS) {
       const btn = this.buttons.get(itemId(item))!;
+      const stock = this.defenseLeft(item);
+      btn.classList.toggle('depleted', !!stock && stock.placed >= stock.owned);
       const i = visible.indexOf(item);
       btn.hidden = i < 0;
       if (i < 0) continue;
@@ -602,6 +610,31 @@ export class EditorPanel {
   }
 
   /** Ferramentas que não existem neste mapa (ver WORLD_BLOCKED_TOOLS); abas que ficam vazias somem. */
+  private defenseStock: (kind: DefenseKind) => { owned: number; placed: number } | null = () => null;
+
+  /** Quantas guardas/torres o jogador comprou e quantas já estão colocadas (null = ainda não se sabe). */
+  setDefenseStock(fn: (kind: DefenseKind) => { owned: number; placed: number } | null) {
+    this.defenseStock = fn;
+    this.showCategory(this.category);
+  }
+
+  /** Atualiza o menu (cinza nas defesas sem saldo). */
+  refreshDefenses() {
+    this.showCategory(this.category);
+  }
+
+  private defenseLeft(item: MenuItem): { owned: number; placed: number } | null {
+    if (item.category !== 'defenses' || !item.kind) return null;
+    return this.defenseStock(item.kind as DefenseKind);
+  }
+
+  private depletedMessage(kind: DefenseKind, stock: { owned: number; placed: number }): string {
+    const plural = DEFENSES[kind].plural;
+    return stock.owned === 0
+      ? `Compre ${plural.toLowerCase()} no mercador da ilha para colocar aqui.`
+      : `${plural}: ${stock.placed} de ${stock.owned} já colocadas. Compre mais no mercador.`;
+  }
+
   setBlocked(tools: readonly string[], inWorld = false) {
     this.blocked = tools;
     this.inWorld = inWorld;

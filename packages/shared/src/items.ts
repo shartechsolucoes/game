@@ -27,6 +27,16 @@ export interface ItemDef {
 }
 
 export const ITEMS = {
+  arco_pedra: {
+    key: 'arco_pedra',
+    category: 'treasure',
+    name: 'Arco de Pedra',
+    description: 'Arco de pedra do Rastreador. Dispara mais forte que o arco padrão.',
+    icon: '🏹',
+    tint: '#5b6b6e',
+    stackable: false,
+    maxStack: 1,
+  },
   wood: {
     key: 'wood',
     category: 'material',

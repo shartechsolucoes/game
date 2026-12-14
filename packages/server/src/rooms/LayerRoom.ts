@@ -1,3 +1,5 @@
+import { BOW_WEAPON } from '@ambar/shared';
+import { emptySkillLevels, parseSkillUpgrade, skillDamageMult, skillPoints, type SkillLevels, type SkillsState } from '@ambar/shared';
 import { markLag } from '../lag.ts';
 import {
   WaterSim,
@@ -133,6 +135,8 @@ import {
   addPepitas,
   addXp,
   getXp,
+  getSkillLevels,
+  upgradeSkill,
   consumeItem,
   ensureWallet,
   loadQuest,
@@ -210,6 +214,12 @@ interface PlayerRuntime {
   portalHintAt: number;
   /** Há um pedido da lista de amigos em andamento. */
   guestBusy: boolean;
+  /** Níveis das habilidades do jogador (ver shared/skills.ts). */
+  skills: SkillLevels;
+  /** Há um pedido de subir habilidade em andamento. */
+  skillBusy: boolean;
+  /** O jogador tem o arco de pedra no inventário (cache do inventário). */
+  hasBow: boolean;
   /** Tipo de visão do jogador, salvo junto com a posição. */
   view: 'first' | 'third';
   /** Quando o próximo item consumível pode ser usado (ms). */
@@ -383,6 +393,7 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     this.onMessage(MSG.WorldEnter, (client, raw) => void this.handleWorldEnter(client, raw));
     this.onMessage(MSG.WorldGuest, (client, raw) => void this.handleWorldGuest(client, raw));
     this.onMessage(MSG.WorldDefense, (client, raw) => void this.handleWorldDefense(client, raw));
+    this.onMessage(MSG.SkillUpgrade, (client, raw) => void this.handleSkillUpgrade(client, raw));
     this.onMessage(MSG.WorldInvade, (client, raw) => void this.handleWorldInvade(client, raw));
     this.onMessage(MSG.Teleport, (client, raw) => this.handleTeleport(client, raw));
   }
@@ -526,6 +537,9 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       worldLayer,
       portalHintAt: 0,
       guestBusy: false,
+      skills: emptySkillLevels(),
+      skillBusy: false,
+      hasBow: false,
       view: saved?.view ?? 'third',
       itemReadyAt: 0,
     });
@@ -582,6 +596,13 @@ export class LayerRoom extends Room<{ state: LayerState }> {
       .catch((err) => console.error('[xp] falha ao carregar', err));
 
     void ensureWallet(player.name).then((pepitas) => client.send(MSG.Wallet, { pepitas }));
+    void this.sendSkills(client).catch((err) => console.error('[habilidades] falha ao carregar', err));
+    void getShopState(player.name)
+      .then((s) => {
+        const rt = this.runtime.get(client.sessionId);
+        if (rt) rt.hasBow = s.inventory.some((i) => i.key === 'arco_pedra' && i.quantity > 0);
+      })
+      .catch(() => undefined);
   }
 
   onLeave(client: Client, code?: number) {
@@ -751,7 +772,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     const cls = CLASS_DEFS[player.playerClass as PlayerClass];
     if (!cls) return;
 
-    const weapon = input.tool === 'axe' ? AXE_WEAPON : cls.weapon;
+    const bow = !!this.runtime.get(client.sessionId)?.hasBow && player.playerClass === 'tracker';
+    const weapon = input.tool === 'axe' ? AXE_WEAPON : bow ? BOW_WEAPON : cls.weapon;
     player.attackReadyAt = now + weapon.cooldownMs;
     player.yaw = input.yaw % (Math.PI * 2);
     player.pitch = Math.min(MAX_PITCH, Math.max(-MAX_PITCH, input.pitch));
@@ -783,7 +805,11 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     player.energy -= spell.energyCost;
     player[readyField] = now + spell.cooldownMs;
 
-    this.resolveSpell(client.sessionId, player, spell, this.rewindMs(input.rttMs));
+    // Habilidade da magia: mais dano conforme o nível (o cooldown e a energia não mudam).
+    const level = this.runtime.get(client.sessionId)?.skills[spell.id] ?? 0;
+    const mult = skillDamageMult(level);
+    const boosted = mult > 1 ? { ...spell, damage: Math.round(spell.damage * mult) } : spell;
+    this.resolveSpell(client.sessionId, player, boosted, this.rewindMs(input.rttMs));
   }
 
   /**
@@ -1513,6 +1539,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
 
   private async sendShop(client: Client, playerName: string, error?: string) {
     const state = await getShopState(playerName);
+    const rtShop = this.runtime.get(client.sessionId);
+    if (rtShop) rtShop.hasBow = state.inventory.some((i) => i.key === 'arco_pedra' && i.quantity > 0);
     if (state.world) await ensureWorld(state.world.layerId).catch(() => null);
     client.send(MSG.ShopState, {
       ...state,
@@ -1569,6 +1597,32 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     }
     rt.guestBusy = false;
     await this.sendShop(client, player.name, error ?? undefined);
+  }
+
+  /** Manda ao dono os pontos livres e os níveis das habilidades (só para ele). */
+  private async sendSkills(client: Client) {
+    const player = this.state.players.get(client.sessionId);
+    const rt = this.runtime.get(client.sessionId);
+    if (!player || !rt) return;
+    const xp = await getXp(player.name);
+    rt.skills = await getSkillLevels(player.name);
+    client.send(MSG.Skills, { points: skillPoints(xp, rt.skills), levels: rt.skills } satisfies SkillsState);
+  }
+
+  private async handleSkillUpgrade(client: Client, raw: unknown) {
+    const player = this.state.players.get(client.sessionId);
+    const rt = this.runtime.get(client.sessionId);
+    const spell = parseSkillUpgrade(raw);
+    if (!player || !rt || !spell || rt.skillBusy) return;
+    rt.skillBusy = true;
+    try {
+      const xp = await getXp(player.name);
+      if (await upgradeSkill(player.name, spell, levelForXp(xp) - 1)) rt.skills = await getSkillLevels(player.name);
+    } catch (err) {
+      console.error('[habilidades] falha ao subir', err);
+    }
+    rt.skillBusy = false;
+    await this.sendSkills(client);
   }
 
   private async handleWorldDefense(client: Client, raw: unknown) {
@@ -1687,6 +1741,8 @@ export class LayerRoom extends Room<{ state: LayerState }> {
     const input = parseShopTrade(raw);
     if (!input) return;
     if (this.distanceToMerchant(player) > MERCHANT_INTERACT_RADIUS) return;
+    if (input.itemKey === 'arco_pedra' && player.playerClass !== 'tracker')
+      return void (await this.sendShop(client, player.name, 'O arco de pedra é só do Rastreador.'));
 
     const result = await trade(player.name, input.itemKey, input.kind, input.quantity);
     await this.sendShop(client, player.name, 'error' in result ? result.error : undefined);

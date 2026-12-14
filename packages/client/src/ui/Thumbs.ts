@@ -85,11 +85,12 @@ async function renderThumb(src: Source): Promise<string> {
       'cam',
       src.alpha ?? -Math.PI / 4,
       1.12,
-      radius * 1.4,
-      new Vector3(0, src.height * 0.45, 0),
+      radius * 1.7,
+      new Vector3(0, src.height * 0.5, 0),
       scene,
     );
     cam.fov = 0.6;
+    cam.radius = radius * 1.7;
     scene.activeCamera = cam;
     // Renderiza um quadro direto e lê o canvas (sem esperar quadro de animação, que trava em aba escondida).
     await scene.whenReadyAsync();
