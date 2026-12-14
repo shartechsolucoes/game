@@ -495,6 +495,26 @@
   filter: brightness(1.2);
   box-shadow: 0 0 12px rgba(53, 230, 245, 0.6);
 }
+/* Botão do editor (quem pode construir): substitui a tecla F2 em teclados sem ela */
+.editor-toggle {
+  position: fixed;
+  left: calc(13 * var(--u));
+  bottom: calc(64 * var(--u));
+  z-index: 40;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(53, 230, 245, 0.7);
+  background: rgba(10, 20, 35, 0.85);
+  color: #cdf9ff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.editor-toggle[hidden] {
+  display: none;
+}
+.editor-toggle:hover {
+  box-shadow: 0 0 12px rgba(53, 230, 245, 0.6);
+}
 
 /* O losango do visual anterior */
 #hud .emblem::before {

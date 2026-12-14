@@ -212,9 +212,10 @@ if (import.meta.env.DEV) (window as unknown as { __level: unknown }).__level = l
 // Trilhas de terra do editor (só visual).
 refreshTrails(scene, level);
 // Anéis e respingos onde há água: rios e lagos simulados, o mar e os vales cheios da Camada 1.
-const waterEffects = openAir ? new WaterEffects(scene, level) : null;
 // Camada 1: nascentes, rios e lagos simulados no servidor (shared/waterSim.ts), desenhados em volta da câmera.
 const simWater = initialLayerId === 1 ? new SimWaterView(scene, level, camera) : null;
+// Com a água simulada, os anéis e respingos viram ondas dela (simWater.ripples).
+const waterEffects = openAir ? new WaterEffects(scene, level, simWater?.ripples) : null;
 const selfWaterKey = {};
 // Camada 1: pegadas que somem aos poucos na areia e na neve, e neve e areia soprando no ar desses biomas.
 const footprints = openAir ? new Footprints(scene, level, drawnFloorAt) : null;
@@ -376,6 +377,32 @@ const spellFx = new SpellEffects(scene, combat.fx);
 if (import.meta.env.DEV) (window as unknown as { __combat: CombatFeedback }).__combat = combat;
 if (import.meta.env.DEV) (window as unknown as { __effects: Effects }).__effects = effects;
 const editor = new Editor(scene, initialLayerId, level, (t) => editorPanel.setStatus(t));
+
+/** Liga/desliga o editor (tecla F2 ou botão na tela). Só quem pode construir. */
+function toggleEditor() {
+  if (!editor) return;
+  if (!joined || !canBuild()) return;
+  const on = editor.toggle();
+  editorPanel.show(on);
+  if (on) {
+    editorPanel.openMenu(editor.tool);
+    document.exitPointerLock();
+  }
+}
+
+// Botão do editor para teclados sem F2. Aparece só para quem pode construir.
+const editorButton = document.createElement('button');
+editorButton.type = 'button';
+editorButton.className = 'editor-toggle';
+editorButton.title = 'Editor de mapas (F2)';
+editorButton.textContent = 'Editor (F2)';
+editorButton.hidden = true;
+editorButton.addEventListener('click', () => toggleEditor());
+document.body.append(editorButton);
+// Conferido a cada meio segundo: entrar, trocar de mundo ou perder a permissão mudam o botão.
+setInterval(() => {
+  editorButton.hidden = !(joined && canBuild());
+}, 500);
 // Defesas: o que o jogador comprou no mercador menos o que já está colocado (sem compra conhecida, não bloqueia).
 let defenseOwned: { guarda: number; torre: number } | null = null;
 editorPanel.setDefenseStock((kind) =>
@@ -679,14 +706,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'F2') {
     e.preventDefault();
-    if (!editor) return;
-    if (!joined || !canBuild()) return;
-    const on = editor.toggle();
-    editorPanel.show(on);
-    if (on) {
-      editorPanel.openMenu(editor.tool);
-      document.exitPointerLock();
-    }
+    toggleEditor();
     return;
   }
   if (editor?.active) {
@@ -795,6 +815,8 @@ window.addEventListener('keydown', (e) => {
 
 accountName = await checkSession();
 renderAuth();
+// O jogo não tem tela de entrada: sem sessão válida, volta para a página de entrada (/).
+if (!accountName) location.replace('/');
 document.getElementById('logout')?.addEventListener('click', () => {
   setSession(null);
   location.reload();
@@ -1037,6 +1059,10 @@ if (pendingJoin && accountName) {
   joinScreen.hidden = true;
   // initialLayerId, não pendingJoin.layerId: uma camada que não existe mais (ex.: 2) abriria outra sala da Camada 1.
   void enterLayer(accountName, pendingJoin.playerClass, initialLayerId, undefined, pendingJoin.fromLayer);
+} else if (accountName) {
+  // Abriu /jogo/ direto (sem passar pela entrada): entra com o personagem padrão na camada inicial.
+  joinScreen.hidden = true;
+  void enterLayer(accountName, 'vanguard', initialLayerId);
 }
 
 form.addEventListener('submit', (e) => {

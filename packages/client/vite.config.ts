@@ -37,7 +37,17 @@ function iconSaver(): Plugin {
 export default defineConfig({
   // Lê o .env da raiz do projeto (VITE_SERVER_URL).
   envDir: '../..',
-  server: { port: 5173, host: true },
-  build: { target: 'es2022', chunkSizeWarningLimit: 6000 },
+  server: { port: 5177, host: true },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 6000,
+    // Duas páginas: a entrada (/) e o jogo (/jogo/).
+    rollupOptions: {
+      input: {
+        entrada: fileURLToPath(new URL('./index.html', import.meta.url)),
+        jogo: fileURLToPath(new URL('./jogo/index.html', import.meta.url)),
+      },
+    },
+  },
   plugins: [iconSaver()],
 });
