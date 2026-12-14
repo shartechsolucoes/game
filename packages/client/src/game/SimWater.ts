@@ -16,8 +16,9 @@ import {
   type LiveWater,
   type WaterSyncEvent,
 } from '@ambar/shared';
-import { paintedTexture, waveNormalTexture } from './PaintedTextures.ts';
+import { paintedTexture } from './PaintedTextures.ts';
 import { dimAtNight } from './Sky.ts';
+import { WaterRipples } from './WaterRipples.ts';
 
 /** Lado (pontos da grade, 0,75 m cada) da janela de água desenhada em volta da câmera: ~120 m. */
 const VIEW = 160;
@@ -59,12 +60,15 @@ export class SimWaterView {
   private refA = new Int32Array(0);
   private refB = new Int32Array(0);
   private refT = new Float32Array(0);
+  /** Ondas de cada gota (anel de quem anda, respingo): a superfície mostra as normais delas. Ver WaterRipples.ts. */
+  readonly ripples: WaterRipples;
 
   constructor(
     private scene: Scene,
     private level: LevelLayout,
     private camera: Camera,
   ) {
+    this.ripples = new WaterRipples(scene);
     scene.onBeforeRenderObservable.add(() => this.update());
   }
 
@@ -104,14 +108,16 @@ export class SimWaterView {
   }
 
   private update(): void {
+    const cam = (this.scene.activeCamera ?? this.camera).globalPosition;
+    const dt = this.scene.getEngine().getDeltaTime() / 1000;
+    this.ripples.advance(dt, cam.x, cam.z, !!this.mesh?.isEnabled());
     this.ensureGrid();
     const live = this.live;
     const shown = this.shown;
     if (!live || !shown) return;
     const g = live.grid;
     // Lâmina desenhada corre atrás da recebida: sem degrau a cada envio.
-    const ease = Math.min(1, (this.scene.getEngine().getDeltaTime() / 1000) * EASE_PER_SECOND);
-    const cam = (this.scene.activeCamera ?? this.camera).globalPosition;
+    const ease = Math.min(1, dt * EASE_PER_SECOND);
     const ci = Math.round((cam.x - g.minX) / g.cell / BLOCK) * BLOCK - VIEW / 2;
     const cj = Math.round((cam.z - g.minZ) / g.cell / BLOCK) * BLOCK - VIEW / 2;
     if (ci !== this.wi || cj !== this.wj) {
@@ -397,11 +403,10 @@ export class SimWaterView {
     mesh.alwaysSelectAsActiveMesh = true;
     const mat = new StandardMaterial('agua-sim-mat', this.scene);
     mat.diffuseColor = new Color3(1, 1, 1);
-    const ripples = paintedTexture(this.scene, 'water', 'sim');
-    mat.diffuseTexture = ripples;
-    const waves = waveNormalTexture(this.scene, 'sim');
-    waves.level = 0.5;
-    mat.bumpTexture = waves;
+    const painted = paintedTexture(this.scene, 'water', 'sim');
+    mat.diffuseTexture = painted;
+    // Relevo da superfície: as ondas da simulação (WaterRipples) e a ondulação de fundo dela.
+    mat.bumpTexture = this.ripples.texture;
     mat.emissiveColor = new Color3(0.05, 0.13, 0.17);
     mat.emissiveFresnelParameters = new FresnelParameters({
       leftColor: new Color3(0.45, 0.6, 0.66),
@@ -415,12 +420,10 @@ export class SimWaterView {
     mat.backFaceCulling = false;
     dimAtNight(mat);
     mesh.material = mat;
-    // As ondinhas andam; a correnteza de cada ponto aparece na espuma (cor por vértice).
+    // As ondinhas da pintura andam; a correnteza de cada ponto aparece na espuma (cor por vértice).
     this.scene.onBeforeRenderObservable.add(() => {
       const dt = this.scene.getEngine().getDeltaTime();
-      ripples.uOffset = (ripples.uOffset + dt * 0.00003) % 1;
-      waves.uOffset = (waves.uOffset + dt * 0.00004) % 1;
-      waves.vOffset = (waves.vOffset + dt * 0.00006) % 1;
+      painted.uOffset = (painted.uOffset + dt * 0.00003) % 1;
     });
     this.mesh = mesh;
   }

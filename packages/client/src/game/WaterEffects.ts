@@ -4,6 +4,7 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { Scene } from '@babylonjs/core/scene';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { isUnderground, waterCurrentAt, waterSurfaceAt, type LevelLayout } from '@ambar/shared';
+import type { WaterRipples } from './WaterRipples.ts';
 
 /** Anéis e gotas disponíveis ao mesmo tempo; quando acabam, o mais antigo é reaproveitado. */
 const RING_COUNT = 24;
@@ -19,6 +20,8 @@ const WAKE_MIN_SPEED = 0.5;
 /** Quanto mais rápida a queda (m/s), maior o respingo, até esta velocidade. */
 const SPLASH_FULL_SPEED = 9;
 const DROP_GRAVITY = 14;
+/** Altura (m) da gota de um anel de tamanho normal, na simulação de ondas (ver WaterRipples.ts). */
+const RIPPLE_DEPTH = 0.06;
 
 interface Ring {
   mesh: Mesh;
@@ -50,9 +53,12 @@ export class WaterEffects {
   private nextDrop = 0;
   private tracked = new WeakMap<object, Tracked>();
   private level: LevelLayout;
+  /** Com a simulação de ondas, os anéis viram gotas nela (sem a argola de malha). */
+  private ripples?: WaterRipples;
 
-  constructor(scene: Scene, level: LevelLayout) {
+  constructor(scene: Scene, level: LevelLayout, ripples?: WaterRipples) {
     this.level = level;
+    this.ripples = ripples;
     const mat = new StandardMaterial('water-fx-mat', scene);
     mat.diffuseColor = new Color3(0, 0, 0);
     mat.specularColor = new Color3(0, 0, 0);
@@ -135,6 +141,11 @@ export class WaterEffects {
   }
 
   private addRing(x: number, y: number, z: number, size: number) {
+    if (this.ripples) {
+      // Quanto maior o anel, mais funda a gota: a onda sai mais forte e mais larga.
+      this.ripples.drop(x, z, size * 0.22, RIPPLE_DEPTH * (size / RING_SIZE));
+      return;
+    }
     const r = this.rings[this.nextRing];
     this.nextRing = (this.nextRing + 1) % RING_COUNT;
     r.age = 0;
