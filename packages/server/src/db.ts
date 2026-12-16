@@ -792,3 +792,28 @@ export async function getAccount(username: string): Promise<{ username: string; 
   ]);
   return rows[0] ? { username: rows[0].username as string, passHash: rows[0].pass_hash as string } : null;
 }
+
+/** Uma conta cadastrada, com a última posição salva (se o jogador já entrou no mundo). */
+export interface AccountRow {
+  username: string;
+  createdAt: Date;
+  layerId: number | null;
+  lastSeen: Date | null;
+}
+
+/** Todas as contas, da mais nova para a mais antiga. Lança erro se o banco está fora. */
+export async function listAccounts(): Promise<AccountRow[]> {
+  if (!pool) throw new Error('Banco indisponível');
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT a.username, a.created_at, p.layer_id, p.updated_at
+     FROM account a
+     LEFT JOIN player_position p ON p.player_name = a.username
+     ORDER BY a.created_at DESC`,
+  );
+  return rows.map((r) => ({
+    username: r.username as string,
+    createdAt: r.created_at as Date,
+    layerId: (r.layer_id as number | null) ?? null,
+    lastSeen: (r.updated_at as Date | null) ?? null,
+  }));
+}

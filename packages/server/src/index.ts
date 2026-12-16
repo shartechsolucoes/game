@@ -33,6 +33,7 @@ import {
   getAccount,
   initDatabase,
   isDatabaseReady,
+  listAccounts,
   loadLayerCustom,
   loadPlayerSettings,
   loadPosition,
@@ -59,6 +60,7 @@ import {
   recordEdit,
   worldRev,
 } from './worlds.ts';
+import { renderUsersPage } from './usersPage.ts';
 import { LayerRoom } from './rooms/LayerRoom.ts';
 
 // .env fica na raiz do projeto (vale para src/ em dev e dist/ em produção).
@@ -602,6 +604,19 @@ const server = new Server({
 
     if (MONITOR_PASSWORD) {
       app.use('/monitor', basicAuth({ users: { [MONITOR_USER]: MONITOR_PASSWORD }, challenge: true }), monitor());
+      // Lista de contas cadastradas: mesma senha do /monitor.
+      app.get(
+        '/admin/users',
+        basicAuth({ users: { [MONITOR_USER]: MONITOR_PASSWORD }, challenge: true }),
+        async (_req, res) => {
+          try {
+            res.type('html').send(renderUsersPage(await listAccounts()));
+          } catch (err) {
+            console.error('[admin] falha ao listar contas', err);
+            res.status(503).type('html').send('<p>Banco indisponível no momento.</p>');
+          }
+        },
+      );
     }
   },
 });
@@ -649,4 +664,4 @@ for (let attempt = 1; ; attempt++) {
 }
 markLag('servidor no ar');
 console.log(`Oriark: servidor em http://${HOST}:${PORT}`);
-if (MONITOR_PASSWORD) console.log(`Painel admin: http://${HOST}:${PORT}/monitor`);
+if (MONITOR_PASSWORD) console.log(`Painel admin: http://${HOST}:${PORT}/monitor (contas: /admin/users)`);

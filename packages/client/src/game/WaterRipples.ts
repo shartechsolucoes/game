@@ -23,6 +23,8 @@ const WAVE_SPEED = 3.2;
 /** Fração de energia que sobra por passo (1 = nunca some): com 0,996, uma gota some em uns 4 s. */
 const DAMPING = 0.996;
 /** Ondas de fundo (senoides no espaço): ondulação lenta mesmo sem gotas. Amplitude (m), número de onda (rad/m), velocidade (rad/s). */
+/** Ganho do relevo: a inclinação das ondas sai ~6× maior, senão a textura de normais fica quase plana (inclinação de ~1°). */
+const RELIEF = 6;
 const AMBIENT = [
   { a: 0.018, kx: 1.05, kz: 0.42, w: 1.3 },
   { a: 0.012, kx: -0.5, kz: 1.18, w: 0.95 },
@@ -194,9 +196,11 @@ export class WaterRipples {
           sx += c * w.kx;
           sz += c * w.kz;
         }
-        const len = Math.hypot(sx, sz, 1);
-        const nx = -sx / len;
-        const nz = -sz / len;
+        const gx = sx * RELIEF;
+        const gz = sz * RELIEF;
+        const len = Math.hypot(gx, gz, 1);
+        const nx = -gx / len;
+        const nz = -gz / len;
         const ny = 1 / len;
         out[q * 4] = (nx * 0.5 + 0.5) * 255;
         out[q * 4 + 1] = (nz * 0.5 + 0.5) * 255;
